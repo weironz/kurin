@@ -3,10 +3,7 @@ name: check
 # Fast Rust checks on GitHub-hosted runners. E2E stays manual/local; the
 # self-hosted runner is only needed for tag releases and package builds.
 on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+  workflow_dispatch: null
 
 jobs:
   check:

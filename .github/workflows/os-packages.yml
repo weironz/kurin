@@ -9,12 +9,10 @@ name: os-packages
 # on dispatch for a mid-month refresh of the distro repositories.
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: "package version (default: current month, e.g. 2026.10)"
+        description: 'package version (default: current month, e.g. 2026.10)'
         required: false
         type: string
 

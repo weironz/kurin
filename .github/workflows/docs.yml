@@ -3,12 +3,7 @@ name: docs
 # Build the mdBook site from docs/ and publish it to GitHub Pages.
 # Requires Pages to be enabled with "GitHub Actions" as the source.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs/**"
-      - ".github/workflows/docs.yml"
-  workflow_dispatch:
+  workflow_dispatch: null
 
 permissions:
   contents: read
