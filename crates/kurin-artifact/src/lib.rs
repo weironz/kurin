@@ -7,6 +7,7 @@ pub mod artifact;
 pub mod artifact_bundle;
 pub mod deploy;
 pub mod dynamic_manifest;
+pub mod k3s_manifest;
 pub mod oci;
 pub mod os;
 pub mod package;

@@ -743,15 +743,18 @@ pub async fn create_base(
     if opts.arches.is_empty() {
         return Err(PackageError::NoArch);
     }
+    let k3s = opts.distribution == "k3s";
     let version = match &opts.kubernetes {
         Some(v) => v.trim_start_matches('v').to_string(),
+        None if k3s => crate::version::K3S_VERSION.to_string(),
         None => crate::version::KUBERNETES_VERSION.to_string(),
     };
     let mut builder = PackageBuilder::new(PackageKind::Base, "base", &version, &opts.distribution);
 
     // One manifest shared by every arch: `--kubernetes` re-pins the
-    // binaries per arch and the image indexes for the target version once
-    // (the control-plane image list is architecture-independent).
+    // distribution's binaries and images for every target arch once (for
+    // kubeadm the control-plane image list is architecture-independent; for
+    // k3s each arch's `sha256sum-{arch}.txt` is fetched).
     let manifest = match &opts.kubernetes {
         Some(v) => {
             let target: semver::Version =
@@ -761,11 +764,19 @@ pub async fn create_base(
                         value: v.clone(),
                         detail: e.to_string(),
                     })?;
-            crate::dynamic_manifest::k8s_manifest_for_arches(&target, &opts.arches, zone)
-                .await
-                .map_err(|e| PackageError::Miette {
-                    detail: e.to_string(),
-                })?
+            if k3s {
+                crate::k3s_manifest::k3s_manifest_for_arches(&target, &opts.arches, zone)
+                    .await
+                    .map_err(|e| PackageError::Miette {
+                        detail: e.to_string(),
+                    })?
+            } else {
+                crate::dynamic_manifest::k8s_manifest_for_arches(&target, &opts.arches, zone)
+                    .await
+                    .map_err(|e| PackageError::Miette {
+                        detail: e.to_string(),
+                    })?
+            }
         }
         None => ArtifactManifest::embedded()?,
     };

@@ -13,19 +13,31 @@ use crate::output::{OpSession, OutputOpts};
 use crate::{warn, Params, Prepared};
 
 /// True when an online create must resolve a dynamic manifest: the
-/// requested version is not the build's embedded pin. The dynamic manifest
-/// re-pins kubeadm/kubelet/kubectl from dl.k8s.io's signed `.sha256`
-/// endpoints and resolves the target control-plane image digests, so one
-/// binary can create any supported Kubernetes version online.
+/// requested version is not the build's embedded pin. Offline payloads
+/// carry their own pins, so only `Payload::Online` resolves anything.
+///
+/// - kubeadm: the dynamic manifest re-pins kubeadm/kubelet/kubectl from
+///   dl.k8s.io's signed `.sha256` endpoints and resolves the target
+///   control-plane image digests, so one binary can create any supported
+///   Kubernetes version online;
+/// - k3s: the dynamic manifest re-pins `k3s`/`k3s-airgap` from the
+///   release's own `sha256sum-{arch}.txt`, so any k3s release (a newer
+///   minor, a `+k3s2` build or a prerelease) works without a code change.
 fn needs_dynamic_manifest(spec: &Cluster, payload: &crate::packages::Payload) -> bool {
-    if !matches!(payload, crate::packages::Payload::Online)
-        || spec.distribution != Distribution::K8s
-    {
+    if !matches!(payload, crate::packages::Payload::Online) {
         return false;
     }
-    let pinned = semver::Version::parse(kurin_artifact::version::KUBERNETES_VERSION)
-        .expect("embedded version is semver");
-    spec.kubernetes_version != pinned
+    match spec.distribution {
+        Distribution::K8s => {
+            let pinned = semver::Version::parse(kurin_artifact::version::KUBERNETES_VERSION)
+                .expect("embedded version is semver");
+            spec.kubernetes_version != pinned
+        }
+        Distribution::K3s => {
+            kurin_artifact::k3s_manifest::k3s_release(&spec.kubernetes_version)
+                != kurin_artifact::version::K3S_VERSION
+        }
+    }
 }
 
 /// Prepare a create run: blackboard (resume-aware), event session, HA
@@ -80,12 +92,24 @@ pub(crate) async fn prepare(
             arches.insert(facts.arch(&node.name)?);
         }
         let arches = arches.into_iter().collect::<Vec<_>>();
-        let manifest = kurin_artifact::dynamic_manifest::k8s_manifest_for_arches(
-            &spec.kubernetes_version,
-            &arches,
-            sources.zone,
-        )
-        .await?;
+        let manifest = match spec.distribution {
+            Distribution::K8s => {
+                kurin_artifact::dynamic_manifest::k8s_manifest_for_arches(
+                    &spec.kubernetes_version,
+                    &arches,
+                    sources.zone,
+                )
+                .await?
+            }
+            Distribution::K3s => {
+                kurin_artifact::k3s_manifest::k3s_manifest_for_arches(
+                    &spec.kubernetes_version,
+                    &arches,
+                    sources.zone,
+                )
+                .await?
+            }
+        };
         sources.manifest_json = Some(
             serde_json::to_string(&manifest)
                 .into_diagnostic()
@@ -205,13 +229,42 @@ role = "control-plane"
         ));
     }
 
-    #[test]
-    fn k3s_online_create_does_not_resolve_the_kubeadm_manifest() {
-        let mut c = cluster("1.37.1");
+    fn k3s_cluster(version: &str) -> Cluster {
+        let mut c = cluster(version);
         c.distribution = Distribution::K3s;
+        c
+    }
+
+    #[test]
+    fn k3s_online_create_uses_the_embedded_manifest_for_the_pinned_release() {
+        // `1.37.1` is the embedded `1.37.1+k3s1` release, build suffix or not.
         assert!(!needs_dynamic_manifest(
-            &c,
+            &k3s_cluster("1.37.1"),
             &crate::packages::Payload::Online
+        ));
+        assert!(!needs_dynamic_manifest(
+            &k3s_cluster("1.37.1+k3s1"),
+            &crate::packages::Payload::Online
+        ));
+    }
+
+    #[test]
+    fn k3s_online_create_uses_a_dynamic_manifest_for_any_other_release() {
+        assert!(needs_dynamic_manifest(
+            &k3s_cluster("1.38.0"),
+            &crate::packages::Payload::Online
+        ));
+        assert!(needs_dynamic_manifest(
+            &k3s_cluster("1.38.0-rc3+k3s1"),
+            &crate::packages::Payload::Online
+        ));
+    }
+
+    #[test]
+    fn k3s_offline_payloads_carry_their_own_pins() {
+        assert!(!needs_dynamic_manifest(
+            &k3s_cluster("1.38.0"),
+            &crate::packages::Payload::Legacy
         ));
     }
 
