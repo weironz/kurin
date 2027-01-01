@@ -8,7 +8,8 @@ use kurin_core::plan::{OpKind, PlanBuilder};
 use miette::Result;
 
 use super::{
-    tracks, ArtifactRef, Capabilities, Component, ComponentKind, Diagnostics, Offline, ALL_ZONES,
+    resolve_pause_image, tracks, ArtifactRef, Capabilities, Component, ComponentKind, Diagnostics,
+    Offline, ALL_ZONES,
 };
 use crate::tasks;
 use std::sync::Arc;
@@ -68,17 +69,15 @@ impl Component for Kubeadm {
     }
 
     fn plan(&self, b: &mut PlanBuilder<'_>) -> Result<()> {
-        // The kubelet unit sits inside every member's os+runtime band.
+        // The kubelet unit sits inside every member's os+runtime band; the
+        // sandbox image it pins is whatever the run's manifest pins.
         let version = b.cluster().kubernetes_version.to_string();
+        let pause = resolve_pause_image(&b.run().sources)?;
         let prepare = b.phase("prepare");
         for node in b.nodes().k8s().collect::<Vec<_>>() {
             b.add_track(
                 prepare,
-                Arc::new(tasks::prepare::KubeletUnit::new(
-                    node,
-                    kurin_artifact::version::PAUSE_IMAGE,
-                    &version,
-                )),
+                Arc::new(tasks::prepare::KubeletUnit::new(node, &pause, &version)),
                 tracks::OS_K8S_MEMBER,
             );
         }
@@ -409,6 +408,37 @@ role = "worker"
             ["join/kubeadm@w1"]
         );
         assert!(crate::test_util::phase_ids(&plan, "join").is_empty());
+    }
+
+    #[tokio::test]
+    async fn kubelet_unit_renders_the_manifests_pause_image() {
+        // The sandbox image comes from the run's manifest: a re-pinned
+        // pause (a newer Kubernetes release) must reach kubelet.service.
+        let spec = kubeadm_toml("");
+        for (sources, expected, stale) in [
+            (
+                kurin_core::run::ArtifactSources::embedded(),
+                kurin_artifact::version::PAUSE_IMAGE,
+                "registry.k8s.io/pause:3.11.0",
+            ),
+            (
+                crate::test_util::pause_pinned_sources("3.11.0"),
+                "registry.k8s.io/pause:3.11.0",
+                kurin_artifact::version::PAUSE_IMAGE,
+            ),
+        ] {
+            let plan = crate::test_util::plan_for_sources(&spec, sources);
+            let unit = plan
+                .tasks
+                .iter()
+                .find(|t| t.task.id() == "prepare/kubelet-unit@cp1")
+                .expect("kubelet unit task");
+            let rendered =
+                crate::test_util::applied_file(&*unit.task, "/etc/systemd/system/kubelet.service")
+                    .await;
+            assert!(rendered.contains(expected), "want {expected}: {rendered}");
+            assert!(!rendered.contains(stale), "stale {stale}: {rendered}");
+        }
     }
 
     #[test]

@@ -26,6 +26,7 @@ use std::sync::Arc;
 use kurin_config::{Cluster, Node, NodeRole};
 use miette::Result;
 
+use crate::component::pause_image_from_manifest;
 use crate::tasks::prepare::sha256_hex;
 use crate::templates;
 use kurin_artifact::artifact::{ArtifactManifest, ArtifactSpec, ArtifactStore};
@@ -72,6 +73,8 @@ pub fn runtime_tasks(
 ) -> Result<Vec<(Stage, Arc<dyn Task>)>> {
     let manifest = kurin_artifact::artifact::install_manifest(&run.sources)
         .map_err(|e| miette::miette!("load artifact manifest: {e}"))?;
+    // The drop-in pins the sandbox image this manifest names.
+    let pause = pause_image_from_manifest(&manifest);
 
     let mut out: Vec<(Stage, Arc<dyn Task>)> = Vec::new();
     for node in cluster.nodes.iter().filter(|n| n.role != NodeRole::Lb) {
@@ -82,10 +85,7 @@ pub fn runtime_tasks(
             Stage::Prepare,
             Arc::new(CrioInstall::new(node, spec.clone(), manifest.clone(), run)),
         ));
-        out.push((
-            Stage::Prepare,
-            Arc::new(CrioConfig::new(node, kurin_artifact::version::PAUSE_IMAGE)),
-        ));
+        out.push((Stage::Prepare, Arc::new(CrioConfig::new(node, &pause))));
         out.push((Stage::Prepare, Arc::new(CrioUnit::new(node, &spec.version))));
     }
     Ok(out)
@@ -370,6 +370,67 @@ impl Task for CrioUnit {
                 self.node.name,
                 out.stderr.trim()
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crio_cluster() -> Cluster {
+        let toml = r#"version = "v1alpha1"
+name = "crio"
+[kubernetes]
+version = "1.33.1"
+runtime = "crio"
+[network]
+pod-cidr = "10.233.64.0/18"
+service-cidr = "10.233.0.0/18"
+[ssh]
+user = "root"
+[ssh.auth]
+method = "password"
+password = "fake"
+[nodes.cp1]
+address = "10.99.0.11"
+role = "control-plane"
+"#;
+        kurin_config::parse_str(std::path::Path::new("crio.toml"), toml).expect("cluster parses")
+    }
+
+    #[tokio::test]
+    async fn crio_dropin_renders_the_manifests_pause_image() {
+        // The sandbox image comes from the run's manifest: a re-pinned
+        // pause (a newer Kubernetes release) must reach 10-kurin.conf.
+        let cluster = crio_cluster();
+        for (sources, expected, stale) in [
+            (
+                kurin_core::run::ArtifactSources::embedded(),
+                kurin_artifact::version::PAUSE_IMAGE,
+                "registry.k8s.io/pause:3.11.0",
+            ),
+            (
+                crate::test_util::pause_pinned_sources("3.11.0"),
+                "registry.k8s.io/pause:3.11.0",
+                kurin_artifact::version::PAUSE_IMAGE,
+            ),
+        ] {
+            let facts =
+                kurin_core::facts::FactsTable::synthetic(&cluster).expect("synthetic facts");
+            let run = Arc::new(
+                RunContext::new("test-op", &cluster.name, sources).with_facts(facts.clone()),
+            );
+            let tasks = runtime_tasks(&cluster, &facts, &run).expect("crio tasks");
+            let config = tasks
+                .iter()
+                .find(|(_, t)| t.id() == "prepare/crio-config@cp1")
+                .expect("crio config task")
+                .1
+                .clone();
+            let rendered = crate::test_util::applied_file(&*config, CRIO_DROPIN).await;
+            assert!(rendered.contains(expected), "want {expected}: {rendered}");
+            assert!(!rendered.contains(stale), "stale {stale}: {rendered}");
         }
     }
 }

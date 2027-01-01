@@ -19,7 +19,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use kurin_artifact::artifact::{ArtifactKind, ArtifactManifest};
+use kurin_artifact::artifact::{install_manifest, ArtifactKind, ArtifactManifest};
 use kurin_config::{Cluster, ConfigError, Distribution};
 use kurin_core::arch::Arch;
 use kurin_core::plan::OpKind;
@@ -159,6 +159,30 @@ fn embedded_manifest() -> &'static ArtifactManifest {
     static MANIFEST: LazyLock<ArtifactManifest> =
         LazyLock::new(|| ArtifactManifest::embedded().expect("the embedded manifest parses"));
     &MANIFEST
+}
+
+/// The sandbox image the node configs pin (`kubelet.service`,
+/// `containerd/config.toml`, `crio/10-kurin.conf`), as `manifest` names
+/// it. A dynamic manifest or base package that re-pins `pause` for a
+/// newer Kubernetes release must reach the rendered units too, so the
+/// reference is read from the entry (`{version}` into its `url_template`,
+/// the way every other reference renders; image templates never carry an
+/// arch) instead of the compile-time constant. A manifest without a
+/// `pause` entry falls back to that constant.
+pub(crate) fn pause_image_from_manifest(manifest: &ArtifactManifest) -> String {
+    manifest
+        .get("pause")
+        .map(|entry| entry.url_template.replace("{version}", &entry.version))
+        .unwrap_or_else(|| kurin_artifact::version::PAUSE_IMAGE.to_string())
+}
+
+/// [`pause_image_from_manifest`] over the run's artifact sources: the
+/// run's manifest when it carries one (`add nodes` / `upgrade` install the
+/// cluster's own table), else the compile-time one.
+pub(crate) fn resolve_pause_image(sources: &kurin_core::run::ArtifactSources) -> Result<String> {
+    let manifest =
+        install_manifest(sources).map_err(|e| miette::miette!("load artifact manifest: {e}"))?;
+    Ok(pause_image_from_manifest(&manifest))
 }
 
 /// Validation findings from one component pass: components append hints;
@@ -864,5 +888,59 @@ mod tests {
             }
             other => panic!("unexpected error shape: {other:?}"),
         }
+    }
+
+    #[test]
+    fn pause_image_follows_the_active_manifest() {
+        // The embedded table is exactly the compile-time pin, and the
+        // entry render matches what the arch-resolving spec produces (the
+        // image template carries no arch, so none is needed).
+        let manifest = ArtifactManifest::embedded().expect("the embedded manifest parses");
+        assert_eq!(
+            pause_image_from_manifest(&manifest),
+            kurin_artifact::version::PAUSE_IMAGE
+        );
+        assert_eq!(
+            pause_image_from_manifest(&manifest),
+            manifest.spec("pause", Arch::Amd64).unwrap().url()
+        );
+        assert_eq!(
+            resolve_pause_image(&kurin_core::run::ArtifactSources::embedded()).unwrap(),
+            kurin_artifact::version::PAUSE_IMAGE
+        );
+
+        // A run manifest that re-pins pause is what the node configs get.
+        let sources = crate::test_util::pause_pinned_sources("3.11.0");
+        assert_eq!(
+            resolve_pause_image(&sources).unwrap(),
+            "registry.k8s.io/pause:3.11.0"
+        );
+    }
+
+    #[test]
+    fn pause_image_falls_back_to_the_pin_when_the_manifest_omits_it() {
+        let sources = crate::test_util::sources_with_manifest(|json| {
+            json["artifacts"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|e| e["name"] != "pause");
+        });
+        assert_eq!(
+            resolve_pause_image(&sources).unwrap(),
+            kurin_artifact::version::PAUSE_IMAGE
+        );
+    }
+
+    #[test]
+    fn resolve_pause_image_wraps_an_unreadable_run_manifest() {
+        let sources = kurin_core::run::ArtifactSources {
+            manifest_json: Some("not json".into()),
+            ..kurin_core::run::ArtifactSources::embedded()
+        };
+        let err = resolve_pause_image(&sources).expect_err("garbage manifest must fail");
+        assert!(
+            err.to_string().starts_with("load artifact manifest:"),
+            "{err}"
+        );
     }
 }

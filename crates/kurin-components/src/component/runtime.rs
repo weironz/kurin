@@ -8,7 +8,8 @@ use kurin_core::plan::{OpKind, PlanBuilder};
 use miette::Result;
 
 use super::{
-    tracks, ArtifactRef, Capabilities, Component, ComponentKind, Diagnostics, Offline, ALL_ZONES,
+    resolve_pause_image, tracks, ArtifactRef, Capabilities, Component, ComponentKind, Diagnostics,
+    Offline, ALL_ZONES,
 };
 use crate::tasks;
 
@@ -55,14 +56,14 @@ impl Component for Containerd {
     }
 
     fn plan(&self, b: &mut PlanBuilder<'_>) -> Result<()> {
+        // The sandbox image config.toml pins is whatever the run's
+        // manifest pins.
+        let pause = resolve_pause_image(&b.run().sources)?;
         let prepare = b.phase("prepare");
         for node in b.nodes().k8s().collect::<Vec<_>>() {
             let config = b.add_track(
                 prepare,
-                Arc::new(tasks::prepare::ContainerdConfig::new(
-                    node,
-                    kurin_artifact::version::PAUSE_IMAGE,
-                )),
+                Arc::new(tasks::prepare::ContainerdConfig::new(node, &pause)),
                 tracks::OS_K8S_MEMBER,
             );
             let unit = b.add_track(
@@ -237,5 +238,35 @@ role = "worker"
                 "prepare/crio-unit@w1",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn containerd_config_renders_the_manifests_pause_image() {
+        // The sandbox image comes from the run's manifest: a re-pinned
+        // pause (a newer Kubernetes release) must reach config.toml.
+        let spec = cluster_toml("containerd");
+        for (sources, expected, stale) in [
+            (
+                kurin_core::run::ArtifactSources::embedded(),
+                kurin_artifact::version::PAUSE_IMAGE,
+                "registry.k8s.io/pause:3.11.0",
+            ),
+            (
+                crate::test_util::pause_pinned_sources("3.11.0"),
+                "registry.k8s.io/pause:3.11.0",
+                kurin_artifact::version::PAUSE_IMAGE,
+            ),
+        ] {
+            let plan = crate::test_util::plan_for_sources(&spec, sources);
+            let config = plan
+                .tasks
+                .iter()
+                .find(|t| t.task.id() == "prepare/containerd-config@cp1")
+                .expect("containerd config task");
+            let rendered =
+                crate::test_util::applied_file(&*config.task, "/etc/containerd/config.toml").await;
+            assert!(rendered.contains(expected), "want {expected}: {rendered}");
+            assert!(!rendered.contains(stale), "stale {stale}: {rendered}");
+        }
     }
 }
