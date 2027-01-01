@@ -2,7 +2,13 @@
 
 All notable changes to kurin. Format follows Keep a Changelog; semver.
 
-## Unreleased
+## 0.6.1 - 2027-01-01
+
+### Added
+- Online `create cluster` and `package create base --distribution k3s --kubernetes <ver>`
+  now resolve any k3s release dynamically from its `sha256sum-{arch}.txt`,
+  supporting newer minors, `+k3sN` builds, and prereleases without a code
+  change.
 
 ### Changed
 - The embedded default Kubernetes version is now **1.38.0** (with CoreDNS
@@ -11,6 +17,16 @@ All notable changes to kurin. Format follows Keep a Changelog; semver.
 - Calico is bumped to **v3.33.1** (with `tigera/operator` `v1.44.1`),
   adopting Calico 3.33's consolidated image layout (`calico/node`,
   `calico/calico`, `calico/third-party-cni-plugins`, `tigera/operator`).
+
+### Fixed
+- `package create base --kubernetes <ver>` now resolves control-plane
+  images via kubeadm's `constants.go` over HTTPS when the host cannot
+  execute the target-architecture `kubeadm` binary (fixing cross-arch
+  arm64 builds on amd64 and non-Linux hosts).
+- `kubelet.service`, `containerd/config.toml`, and `crio/10-kurin.conf`
+  now read the pause image from the active artifact manifest instead of
+  the compile-time constant, so dynamic manifests and base packages honor
+  re-pinned pause images.
 
 ## 0.6.0 - 2026-10-30
 
