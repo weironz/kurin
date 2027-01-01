@@ -2,6 +2,16 @@
 
 All notable changes to kurin. Format follows Keep a Changelog; semver.
 
+## Unreleased
+
+### Changed
+- The embedded default Kubernetes version is now **1.38.0** (with CoreDNS
+  `1.15.0` and etcd `3.7.3-0`); `crictl` is bumped to **1.38.0** and
+  `cri-o` to **1.37.3**. The embedded k3s release remains **1.37.1+k3s1**.
+- Calico is bumped to **v3.33.1** (with `tigera/operator` `v1.44.1`),
+  adopting Calico 3.33's consolidated image layout (`calico/node`,
+  `calico/calico`, `calico/third-party-cni-plugins`, `tigera/operator`).
+
 ## 0.6.0 - 2026-10-30
 
 ### Fixed

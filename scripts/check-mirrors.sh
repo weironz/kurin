@@ -209,7 +209,7 @@ PY
 docker_calico_ref() {
     local name ref
     while IFS=$'\t' read -r name ref; do
-        if [ "$name" = "calico-cni" ]; then
+        if [ "$name" = "calico-calico" ]; then
             printf '%s' "${ref/quay.io/docker.io}"
             return 0
         fi
@@ -267,7 +267,7 @@ while IFS=$'\t' read -r name up_ref; do
 done < <(
     image_entries
     if dref=$(docker_calico_ref); then
-        printf 'calico-cni-dockerio\t%s\n' "$dref"
+        printf 'calico-calico-dockerio\t%s\n' "$dref"
     else
         fail manifest "could not derive docker.io calico sample ref"
     fi

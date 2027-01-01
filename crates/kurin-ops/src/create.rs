@@ -224,7 +224,7 @@ role = "control-plane"
     #[test]
     fn online_create_uses_the_embedded_manifest_for_the_pinned_version() {
         assert!(!needs_dynamic_manifest(
-            &cluster("1.37.2"),
+            &cluster("1.38.0"),
             &crate::packages::Payload::Online
         ));
     }

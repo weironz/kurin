@@ -58,16 +58,14 @@ impl Component for Calico {
 
     fn artifacts(&self, _spec: &Cluster, arch: Arch) -> Vec<ArtifactRef> {
         // The operator manifest plus the fleet the Installation CR
-        // pulls; image order matches the offline import set.
+        // pulls; image order matches the offline import set. Calico >=3.33
+        // ships one consolidated `calico/calico` image (cni, typha,
+        // kube-controllers, ...) next to node and third-party-cni-plugins.
         [
             "calico-operator",
             "calico-node",
-            "calico-cni",
-            "calico-pod2daemon-flexvol",
-            "calico-kube-controllers",
-            "calico-typha",
-            "calico-csi",
-            "calico-node-driver-registrar",
+            "calico-calico",
+            "calico-third-party-cni-plugins",
             "tigera-operator",
         ]
         .into_iter()
@@ -167,7 +165,7 @@ impl Component for Cilium {
             d.error(format!(
                 "Cilium 1.20.4 supports Kubernetes 1.33-1.36; {} is outside that range. \
                  Use `--kubernetes 1.36.6` (or a base package for 1.36.x), \
-                 or wait for a Cilium release that supports 1.37.",
+                 or wait for a Cilium release that supports 1.37+.",
                 spec.kubernetes_version
             ));
         }
@@ -366,10 +364,10 @@ role = "worker"
     #[test]
     fn cilium_rejects_kubernetes_outside_its_support_matrix() {
         let mut c = spec("cilium");
-        c.kubernetes_version = semver::Version::parse("1.37.2").unwrap();
+        c.kubernetes_version = semver::Version::parse("1.38.0").unwrap();
         let mut d = Diagnostics::new("");
         Cilium.validate(&c, &mut d);
-        let err = d.first_error().expect("1.37 is rejected");
+        let err = d.first_error().expect("1.38 is rejected");
         assert!(err.to_string().contains("1.33-1.36"), "{err}");
 
         c.kubernetes_version = semver::Version::parse("1.36.6").unwrap();
@@ -405,12 +403,8 @@ role = "worker"
                 "cni/calico",
                 vec![
                     "calico-node",
-                    "calico-cni",
-                    "calico-pod2daemon-flexvol",
-                    "calico-kube-controllers",
-                    "calico-typha",
-                    "calico-csi",
-                    "calico-node-driver-registrar",
+                    "calico-calico",
+                    "calico-third-party-cni-plugins",
                     "tigera-operator",
                 ],
             ),

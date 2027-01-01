@@ -2,8 +2,9 @@
 //! pinning. Anything not in this table is not installable by this build.
 //!
 //! [`ARTIFACT_SHA256`] carries the sha256 of every pinned artifact for
-//! linux/amd64 and linux/arm64, collected on 2026-10-25 by
-//! `scripts/collect-checksums.sh` from upstream checksum sources:
+//! linux/amd64 and linux/arm64, collected by `scripts/collect-checksums.sh`
+//! from upstream checksum sources (kubernetes/crictl/calico rows refreshed
+//! 2027-01-01 for the 1.38.0 bump, the rest on 2026-10-25):
 //!
 //! - kubeadm/kubelet/kubectl: `dl.k8s.io/.../<binary>.sha256` files
 //! - containerd/runc/crictl/cni-plugins: GitHub release checksum assets
@@ -15,13 +16,13 @@
 //!   per-arch manifest digest taken from the registry's multi-arch index
 //!   (ghcr.io / registry.k8s.io)
 
-pub const KUBERNETES_VERSION: &str = "1.37.2";
+pub const KUBERNETES_VERSION: &str = "1.38.0";
 pub const K3S_VERSION: &str = "1.37.1+k3s1";
 pub const CONTAINERD_VERSION: &str = "2.1.4";
 pub const RUNC_VERSION: &str = "1.3.2";
-pub const CRICTL_VERSION: &str = "1.33.0";
+pub const CRICTL_VERSION: &str = "1.38.0";
 pub const CNI_PLUGINS_VERSION: &str = "1.7.1";
-pub const CALICO_VERSION: &str = "v3.30.2";
+pub const CALICO_VERSION: &str = "v3.33.1";
 pub const KUBE_VIP_VERSION: &str = "v0.8.8";
 pub const PAUSE_IMAGE: &str = "registry.k8s.io/pause:3.10.2";
 
@@ -41,42 +42,42 @@ pub struct ArtifactSha256 {
 /// sha256 of every installable artifact, keyed by `(name, arch)`.
 /// URLs are derived from the version consts by the `*_url` constructors below.
 pub const ARTIFACT_SHA256: &[ArtifactSha256] = &[
-    // kubernetes 1.37.2 — dl.k8s.io/release/v1.37.2/bin/linux/<arch>/<bin>.sha256
+    // kubernetes 1.38.0 — dl.k8s.io/release/v1.38.0/bin/linux/<arch>/<bin>.sha256
     ArtifactSha256 {
         name: "kubeadm",
         version: KUBERNETES_VERSION,
         arch: "amd64",
-        sha256: "e621beed70d51a71d283d67c6a5fd6db93e641dfe2213883128200d9e52a937b",
+        sha256: "a2d3d94a17bd3006efc729e37c48489fdadb25d2f52d4e942e4fa251fb487b12",
     },
     ArtifactSha256 {
         name: "kubeadm",
         version: KUBERNETES_VERSION,
         arch: "arm64",
-        sha256: "9607a9010951383304662012e4ca1d6f6a86afa298bcdb82cad855c5b87a67c8",
+        sha256: "e556f49fbdc74d06f816f74d661497ebc06e35595f20e2ea9d488cffd32e096d",
     },
     ArtifactSha256 {
         name: "kubelet",
         version: KUBERNETES_VERSION,
         arch: "amd64",
-        sha256: "a0e0c4baca9d7e1e0a674359f1615b562a1091dc414c6f7a6094ec23aa2cbe59",
+        sha256: "5d0162dbabbb0bb933e77032e488ed1f96b7276f9d52d5e1d0d6034d31ab5c44",
     },
     ArtifactSha256 {
         name: "kubelet",
         version: KUBERNETES_VERSION,
         arch: "arm64",
-        sha256: "de19336829ed3d3e0dea00bd22663f82e0f6709ded074879854a709e914cdaf6",
+        sha256: "14397fa5aa1eacb6575a890dedad0c55ec3d6da0906f78d058f0916071a32608",
     },
     ArtifactSha256 {
         name: "kubectl",
         version: KUBERNETES_VERSION,
         arch: "amd64",
-        sha256: "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4",
+        sha256: "1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd",
     },
     ArtifactSha256 {
         name: "kubectl",
         version: KUBERNETES_VERSION,
         arch: "arm64",
-        sha256: "fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509",
+        sha256: "221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0",
     },
     // containerd 2.1.4 — release asset containerd-2.1.4-linux-<arch>.tar.gz.sha256sum
     ArtifactSha256 {
@@ -104,18 +105,18 @@ pub const ARTIFACT_SHA256: &[ArtifactSha256] = &[
         arch: "arm64",
         sha256: "06fbccb4528ecd490f3f333d6dcf22c876bd72a024813a0c0a46312121f4c5fd",
     },
-    // crictl 1.33.0 — release asset crictl-v1.33.0-linux-<arch>.tar.gz.sha256
+    // crictl 1.38.0 — release asset crictl-v1.38.0-linux-<arch>.tar.gz.sha256
     ArtifactSha256 {
         name: "crictl",
         version: CRICTL_VERSION,
         arch: "amd64",
-        sha256: "8307399e714626e69d1213a4cd18c8dec3d0201ecdac009b1802115df8973f0f",
+        sha256: "0c88573bc61e6af0093ccd65297532d22955456a4cdd953454e32eb0c6be40a9",
     },
     ArtifactSha256 {
         name: "crictl",
         version: CRICTL_VERSION,
         arch: "arm64",
-        sha256: "e1f34918d77d5b4be85d48f5d713ca617698a371b049ea1486000a5e86ab1ff3",
+        sha256: "7466d61c9963da916b51a737e359eec68fc5f02a496bda9114cf39a2ab7b2a30",
     },
     // cni-plugins 1.7.1 — release asset cni-plugins-linux-<arch>-v1.7.1.tgz.sha256
     ArtifactSha256 {
@@ -130,12 +131,12 @@ pub const ARTIFACT_SHA256: &[ArtifactSha256] = &[
         arch: "arm64",
         sha256: "119fcb508d1ac2149e49a550752f9cd64d023a1d70e189b59c476e4d2bf7c497",
     },
-    // calico v3.30.2 — sha256 of the tag-pinned tigera-operator.yaml
+    // calico v3.33.1 — sha256 of the tag-pinned tigera-operator.yaml
     ArtifactSha256 {
         name: "calico-manifest",
         version: CALICO_VERSION,
         arch: "all",
-        sha256: "47d48a4a4283f320ea4340724d1afae419fb23e734f5b641bec646c25c7b19b6",
+        sha256: "45b60c303e2f00c94bf742fe198a83c435157cd7be3e064cae153afae6d54694",
     },
     // kube-vip v0.8.8 — per-arch manifest digest from the ghcr.io index
     ArtifactSha256 {

@@ -51,7 +51,7 @@ version = "v1alpha1"
 name = "extlb"
 
 [kubernetes]
-version = "1.37.2"
+version = "1.38.0"
 
 [network]
 pod-cidr = "10.233.64.0/18"

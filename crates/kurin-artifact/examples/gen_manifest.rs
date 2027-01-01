@@ -1,5 +1,5 @@
 //! Regenerate the embedded artifact manifest for a Kubernetes release.
-//! Usage: cargo run -p kurin-artifact --example gen_manifest -- 1.37.2
+//! Usage: cargo run -p kurin-artifact --example gen_manifest -- 1.38.0
 use kurin_artifact::artifact::Arch;
 use kurin_artifact::dynamic_manifest::k8s_manifest_for_arches;
 use kurin_artifact::zone::Zone;

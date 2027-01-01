@@ -112,7 +112,7 @@ expression: plan_matrix(&plan)
           "id": "prepare/kubelet-unit@worker01"
         },
         {
-          "describe": "install crio 1.33.4 static package",
+          "describe": "install crio 1.37.3 static package",
           "id": "prepare/crio-install@master01"
         },
         {
@@ -124,7 +124,7 @@ expression: plan_matrix(&plan)
           "id": "prepare/crio-unit@master01"
         },
         {
-          "describe": "install crio 1.33.4 static package",
+          "describe": "install crio 1.37.3 static package",
           "id": "prepare/crio-install@worker01"
         },
         {

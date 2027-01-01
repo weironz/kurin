@@ -4,34 +4,34 @@
     {
       "name": "kubeadm",
       "kind": "binary",
-      "version": "1.37.2",
+      "version": "1.38.0",
       "file": "kubeadm",
       "url_template": "https://dl.k8s.io/release/v{version}/bin/{os}/{arch}/kubeadm",
       "sha256": {
-        "linux-amd64": "e621beed70d51a71d283d67c6a5fd6db93e641dfe2213883128200d9e52a937b",
-        "linux-arm64": "9607a9010951383304662012e4ca1d6f6a86afa298bcdb82cad855c5b87a67c8"
+        "linux-amd64": "a2d3d94a17bd3006efc729e37c48489fdadb25d2f52d4e942e4fa251fb487b12",
+        "linux-arm64": "e556f49fbdc74d06f816f74d661497ebc06e35595f20e2ea9d488cffd32e096d"
       }
     },
     {
       "name": "kubelet",
       "kind": "binary",
-      "version": "1.37.2",
+      "version": "1.38.0",
       "file": "kubelet",
       "url_template": "https://dl.k8s.io/release/v{version}/bin/{os}/{arch}/kubelet",
       "sha256": {
-        "linux-amd64": "a0e0c4baca9d7e1e0a674359f1615b562a1091dc414c6f7a6094ec23aa2cbe59",
-        "linux-arm64": "de19336829ed3d3e0dea00bd22663f82e0f6709ded074879854a709e914cdaf6"
+        "linux-amd64": "5d0162dbabbb0bb933e77032e488ed1f96b7276f9d52d5e1d0d6034d31ab5c44",
+        "linux-arm64": "14397fa5aa1eacb6575a890dedad0c55ec3d6da0906f78d058f0916071a32608"
       }
     },
     {
       "name": "kubectl",
       "kind": "binary",
-      "version": "1.37.2",
+      "version": "1.38.0",
       "file": "kubectl",
       "url_template": "https://dl.k8s.io/release/v{version}/bin/{os}/{arch}/kubectl",
       "sha256": {
-        "linux-amd64": "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4",
-        "linux-arm64": "fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509"
+        "linux-amd64": "1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd",
+        "linux-arm64": "221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0"
       }
     },
     {
@@ -59,12 +59,12 @@
     {
       "name": "crictl",
       "kind": "binary",
-      "version": "1.33.0",
+      "version": "1.38.0",
       "file": "crictl-v{version}-linux-{arch}.tar.gz",
       "url_template": "https://github.com/kubernetes-sigs/cri-tools/releases/download/v{version}/crictl-v{version}-linux-{arch}.tar.gz",
       "sha256": {
-        "linux-amd64": "8307399e714626e69d1213a4cd18c8dec3d0201ecdac009b1802115df8973f0f",
-        "linux-arm64": "e1f34918d77d5b4be85d48f5d713ca617698a371b049ea1486000a5e86ab1ff3"
+        "linux-amd64": "0c88573bc61e6af0093ccd65297532d22955456a4cdd953454e32eb0c6be40a9",
+        "linux-arm64": "7466d61c9963da916b51a737e359eec68fc5f02a496bda9114cf39a2ab7b2a30"
       }
     },
     {
@@ -92,166 +92,122 @@
     {
       "name": "calico-operator",
       "kind": "manifest",
-      "version": "3.30.2",
+      "version": "3.33.1",
       "file": "tigera-operator.yaml",
       "url_template": "https://raw.githubusercontent.com/projectcalico/calico/v{version}/manifests/tigera-operator.yaml",
       "sha256": {
-        "linux-amd64": "47d48a4a4283f320ea4340724d1afae419fb23e734f5b641bec646c25c7b19b6",
-        "linux-arm64": "47d48a4a4283f320ea4340724d1afae419fb23e734f5b641bec646c25c7b19b6"
+        "linux-amd64": "45b60c303e2f00c94bf742fe198a83c435157cd7be3e064cae153afae6d54694",
+        "linux-arm64": "45b60c303e2f00c94bf742fe198a83c435157cd7be3e064cae153afae6d54694"
       }
     },
     {
       "name": "kube-apiserver",
       "kind": "image",
-      "version": "1.37.2",
+      "version": "1.38.0",
       "file": "index.json",
       "url_template": "registry.k8s.io/kube-apiserver:v{version}",
       "sha256": {
-        "linux-amd64": "3e563afb5cb5b72a10bac7012698dd09f5a42bde7d22de8d7d3c12e654df86b4",
-        "linux-arm64": "3e563afb5cb5b72a10bac7012698dd09f5a42bde7d22de8d7d3c12e654df86b4"
+        "linux-amd64": "4939fc987833b4e0d2fd6b77252045271a5f119a47bd29d5d0021d6073e4fb6e",
+        "linux-arm64": "4939fc987833b4e0d2fd6b77252045271a5f119a47bd29d5d0021d6073e4fb6e"
       }
     },
     {
       "name": "kube-controller-manager",
       "kind": "image",
-      "version": "1.37.2",
+      "version": "1.38.0",
       "file": "index.json",
       "url_template": "registry.k8s.io/kube-controller-manager:v{version}",
       "sha256": {
-        "linux-amd64": "28e62daf706ed815a8bd1dd27b03294ba09421b2e1674e9a83bbac38e24ceb0c",
-        "linux-arm64": "28e62daf706ed815a8bd1dd27b03294ba09421b2e1674e9a83bbac38e24ceb0c"
+        "linux-amd64": "629cc70de3627e001248ac0d6743381d34ac301877d910e1cd2a80b518bd1847",
+        "linux-arm64": "629cc70de3627e001248ac0d6743381d34ac301877d910e1cd2a80b518bd1847"
       }
     },
     {
       "name": "kube-scheduler",
       "kind": "image",
-      "version": "1.37.2",
+      "version": "1.38.0",
       "file": "index.json",
       "url_template": "registry.k8s.io/kube-scheduler:v{version}",
       "sha256": {
-        "linux-amd64": "028c847fc321b8a7f9787f7b1c0840f832d6b68439be2e5c09279ffb14203d6b",
-        "linux-arm64": "028c847fc321b8a7f9787f7b1c0840f832d6b68439be2e5c09279ffb14203d6b"
+        "linux-amd64": "67955215c91b7dd24263ad16bdf42c49df3920fd6985a0b7547ce125cc2e98d3",
+        "linux-arm64": "67955215c91b7dd24263ad16bdf42c49df3920fd6985a0b7547ce125cc2e98d3"
       }
     },
     {
       "name": "kube-proxy",
       "kind": "image",
-      "version": "1.37.2",
+      "version": "1.38.0",
       "file": "index.json",
       "url_template": "registry.k8s.io/kube-proxy:v{version}",
       "sha256": {
-        "linux-amd64": "b2e075697d7ab4f0878775dff9e5dccf818b67644437175210ce72fc1ec70551",
-        "linux-arm64": "b2e075697d7ab4f0878775dff9e5dccf818b67644437175210ce72fc1ec70551"
+        "linux-amd64": "7698f808fec0d57c4de4ae98ba971f2601d440a9085345bea0f65cde585591ac",
+        "linux-arm64": "7698f808fec0d57c4de4ae98ba971f2601d440a9085345bea0f65cde585591ac"
       }
     },
     {
       "name": "coredns",
       "kind": "image",
-      "version": "1.14.6",
+      "version": "1.15.0",
       "file": "index.json",
       "url_template": "registry.k8s.io/coredns/coredns:v{version}",
       "sha256": {
-        "linux-amd64": "900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea",
-        "linux-arm64": "900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea"
+        "linux-amd64": "0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26",
+        "linux-arm64": "0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26"
       }
     },
     {
       "name": "etcd",
       "kind": "image",
-      "version": "3.7.0-0",
+      "version": "3.7.3-0",
       "file": "index.json",
       "url_template": "registry.k8s.io/etcd:{version}",
       "sha256": {
-        "linux-amd64": "6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5",
-        "linux-arm64": "6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5"
+        "linux-amd64": "0d27b9478551f431f82d1e0ddb6c87ad07ebae8b904c637f3a99213349523910",
+        "linux-arm64": "0d27b9478551f431f82d1e0ddb6c87ad07ebae8b904c637f3a99213349523910"
       }
     },
     {
       "name": "calico-node",
       "kind": "image",
-      "version": "3.30.2",
+      "version": "3.33.1",
       "file": "index.json",
       "url_template": "quay.io/calico/node:v{version}",
       "sha256": {
-        "linux-amd64": "9858cdf8fd0ad2f262c41c1945b8e05797c022c907d5472725ca2067d7d08543",
-        "linux-arm64": "9858cdf8fd0ad2f262c41c1945b8e05797c022c907d5472725ca2067d7d08543"
+        "linux-amd64": "1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337",
+        "linux-arm64": "1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337"
       }
     },
     {
-      "name": "calico-cni",
+      "name": "calico-calico",
       "kind": "image",
-      "version": "3.30.2",
+      "version": "3.33.1",
       "file": "index.json",
-      "url_template": "quay.io/calico/cni:v{version}",
+      "url_template": "quay.io/calico/calico:v{version}",
       "sha256": {
-        "linux-amd64": "343c5df3ee57acaf3ee47dfb4b13ff4a8fbb68fd3c60c592d89d4961a3a1a7ac",
-        "linux-arm64": "343c5df3ee57acaf3ee47dfb4b13ff4a8fbb68fd3c60c592d89d4961a3a1a7ac"
+        "linux-amd64": "fc7c26a079896ada2bea3b0bd7732430e0b095a9af726ed2150fe0894d748d4b",
+        "linux-arm64": "fc7c26a079896ada2bea3b0bd7732430e0b095a9af726ed2150fe0894d748d4b"
       }
     },
     {
-      "name": "calico-pod2daemon-flexvol",
+      "name": "calico-third-party-cni-plugins",
       "kind": "image",
-      "version": "3.30.2",
+      "version": "3.33.1",
       "file": "index.json",
-      "url_template": "quay.io/calico/pod2daemon-flexvol:v{version}",
+      "url_template": "quay.io/calico/third-party-cni-plugins:v{version}",
       "sha256": {
-        "linux-amd64": "45b3857c59188a59ec8b4706a2c6b00453a69b7d6c3660656672f16292ec75a6",
-        "linux-arm64": "45b3857c59188a59ec8b4706a2c6b00453a69b7d6c3660656672f16292ec75a6"
-      }
-    },
-    {
-      "name": "calico-kube-controllers",
-      "kind": "image",
-      "version": "3.30.2",
-      "file": "index.json",
-      "url_template": "quay.io/calico/kube-controllers:v{version}",
-      "sha256": {
-        "linux-amd64": "907e5da55888fee0fed863cce1aac8ea3a02c013a62ecabd752c2dbcd325d97b",
-        "linux-arm64": "907e5da55888fee0fed863cce1aac8ea3a02c013a62ecabd752c2dbcd325d97b"
-      }
-    },
-    {
-      "name": "calico-typha",
-      "kind": "image",
-      "version": "3.30.2",
-      "file": "index.json",
-      "url_template": "quay.io/calico/typha:v{version}",
-      "sha256": {
-        "linux-amd64": "f423cb7326686944a1e3d165f9670ad337d913d9acb631252be8a8a091eaa1a6",
-        "linux-arm64": "f423cb7326686944a1e3d165f9670ad337d913d9acb631252be8a8a091eaa1a6"
-      }
-    },
-    {
-      "name": "calico-csi",
-      "kind": "image",
-      "version": "3.30.2",
-      "file": "index.json",
-      "url_template": "quay.io/calico/csi:v{version}",
-      "sha256": {
-        "linux-amd64": "49bc8d3f56d9dd8e7de525ed10f43e2c59150805e5f2b8545b9297bf399123d2",
-        "linux-arm64": "49bc8d3f56d9dd8e7de525ed10f43e2c59150805e5f2b8545b9297bf399123d2"
-      }
-    },
-    {
-      "name": "calico-node-driver-registrar",
-      "kind": "image",
-      "version": "3.30.2",
-      "file": "index.json",
-      "url_template": "quay.io/calico/node-driver-registrar:v{version}",
-      "sha256": {
-        "linux-amd64": "361a2c7739a8469406ac324024d21128fb23b85a75b9682b597d54a426c2cf29",
-        "linux-arm64": "361a2c7739a8469406ac324024d21128fb23b85a75b9682b597d54a426c2cf29"
+        "linux-amd64": "3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3",
+        "linux-arm64": "3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3"
       }
     },
     {
       "name": "tigera-operator",
       "kind": "image",
-      "version": "1.38.3",
+      "version": "1.44.1",
       "file": "index.json",
       "url_template": "quay.io/tigera/operator:v{version}",
       "sha256": {
-        "linux-amd64": "dbf1bad0def7b5955dc8e4aeee96e23ead0bc5822f6872518e685cd0ed484121",
-        "linux-arm64": "dbf1bad0def7b5955dc8e4aeee96e23ead0bc5822f6872518e685cd0ed484121"
+        "linux-amd64": "6ab9a5d52aa88bda4279605c40c6fd4b722007f10d683cd8324fd9fbe1b68969",
+        "linux-arm64": "6ab9a5d52aa88bda4279605c40c6fd4b722007f10d683cd8324fd9fbe1b68969"
       }
     },
     {
@@ -302,12 +258,12 @@
     {
       "name": "crio",
       "kind": "binary",
-      "version": "1.33.4",
+      "version": "1.37.3",
       "file": "cri-o.{arch}.v{version}.tar.gz",
       "url_template": "https://storage.googleapis.com/cri-o/artifacts/cri-o.{arch}.v{version}.tar.gz",
       "sha256": {
-        "linux-amd64": "8f6d14828659b85da7c83bad798d50c2f7e0311742615fb7ed305f77bab54e50",
-        "linux-arm64": "6a04cb1ab2020508927d7237ff1174bb330211a1076683417b30642a9c8e4996"
+        "linux-amd64": "d886154e107d57c87cb39740d43ae283b7fc24f42424d493e97e5b856a0c9457",
+        "linux-arm64": "4f00478f61a0050b7357ef2504cfbdab3b0641355466962790215b615e712ce1"
       }
     },
     {

@@ -1217,7 +1217,7 @@ fn parse_artifact_dir_name(
 ) -> Option<(String, String, Arch)> {
     let leaf = dir.file_name()?.to_str()?;
     // Manifest-driven matching handles names and versions that contain
-    // dashes (calico-node-driver-registrar, etcd 3.5.21-0).
+    // dashes (calico-third-party-cni-plugins, etcd 3.5.21-0).
     for arch in [Arch::Amd64, Arch::Arm64] {
         if let Some(rest) = leaf.strip_suffix(&format!("-{}", arch.as_str())) {
             for entry in manifest.artifacts() {
@@ -1595,12 +1595,12 @@ mod tests {
         let spec = manifest.spec("kubeadm", Arch::Amd64).unwrap();
         assert_eq!(
             spec.url(),
-            "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubeadm"
+            "https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubeadm"
         );
         assert_eq!(spec.file_name(), "kubeadm");
         assert_eq!(
             spec.expected_sha256().unwrap(),
-            "e621beed70d51a71d283d67c6a5fd6db93e641dfe2213883128200d9e52a937b"
+            "a2d3d94a17bd3006efc729e37c48489fdadb25d2f52d4e942e4fa251fb487b12"
         );
 
         let cni = manifest.spec("cni-plugins", Arch::Arm64).unwrap();

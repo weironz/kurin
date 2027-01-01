@@ -1222,9 +1222,9 @@ registry.k8s.io/etcd:3.7.3-0
         }
         // Unrelated artifacts keep their pins.
         let kubelet = manifest.get("kubelet").unwrap();
-        assert_eq!(kubelet.version, "1.37.2");
+        assert_eq!(kubelet.version, "1.38.0");
         let calico = manifest.get("calico-node").unwrap();
-        assert_eq!(calico.version, "3.30.2");
+        assert_eq!(calico.version, "3.33.1");
     }
 
     #[test]

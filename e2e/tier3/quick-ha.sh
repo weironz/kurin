@@ -50,7 +50,7 @@ if ! "$BIN" create cluster \
     --vip "$VIP" \
     --ssh-user root \
     --ssh-password-env KURIN_SSH_PASSWORD \
-    --kubernetes 1.37.2 \
+    --kubernetes 1.38.0 \
     --yes --json > "$EVENTS" 2> >(tee /tmp/kurin-tier3-quick-err.log >&2); then
     echo "[FAIL] create exited nonzero; last events:"
     tail -5 "$EVENTS" || true
