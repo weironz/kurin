@@ -749,29 +749,28 @@ pub async fn create_base(
     };
     let mut builder = PackageBuilder::new(PackageKind::Base, "base", &version, &opts.distribution);
 
-    // One manifest per arch: --kubernetes re-pins binaries per arch and
-    // image indexes for the target version.
-    let mut manifests: Vec<(crate::artifact::Arch, ArtifactManifest)> = Vec::new();
-    for arch in &opts.arches {
-        let manifest = match &opts.kubernetes {
-            Some(v) => {
-                let target: semver::Version =
-                    v.trim_start_matches('v')
-                        .parse()
-                        .map_err(|e: semver::Error| PackageError::InvalidKubernetes {
-                            value: v.clone(),
-                            detail: e.to_string(),
-                        })?;
-                crate::dynamic_manifest::k8s_manifest_for(&target, *arch, zone)
-                    .await
-                    .map_err(|e| PackageError::Miette {
+    // One manifest shared by every arch: `--kubernetes` re-pins the
+    // binaries per arch and the image indexes for the target version once
+    // (the control-plane image list is architecture-independent).
+    let manifest = match &opts.kubernetes {
+        Some(v) => {
+            let target: semver::Version =
+                v.trim_start_matches('v')
+                    .parse()
+                    .map_err(|e: semver::Error| PackageError::InvalidKubernetes {
+                        value: v.clone(),
                         detail: e.to_string(),
-                    })?
-            }
-            None => ArtifactManifest::embedded()?,
-        };
-        manifests.push((*arch, manifest));
-    }
+                    })?;
+            crate::dynamic_manifest::k8s_manifest_for_arches(&target, &opts.arches, zone)
+                .await
+                .map_err(|e| PackageError::Miette {
+                    detail: e.to_string(),
+                })?
+        }
+        None => ArtifactManifest::embedded()?,
+    };
+    let manifests: Vec<(crate::artifact::Arch, &ArtifactManifest)> =
+        opts.arches.iter().map(|arch| (*arch, &manifest)).collect();
 
     // Component metadata: the version each component resolved to (its
     // first artifact in the manifest).

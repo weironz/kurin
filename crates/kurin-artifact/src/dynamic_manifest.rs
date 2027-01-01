@@ -9,7 +9,10 @@
 //! - control-plane images: the exact list (apiserver/controller-manager/
 //!   scheduler/proxy/etcd/coredns/pause) comes from the *target* `kubeadm
 //!   config images list`, run locally from the already-verified kubeadm
-//!   binary, and each image's multi-arch index digest is fetched with an
+//!   binary. Only a Linux host of the target's CPU arch can run it, so
+//!   anywhere else (a cross-arch build, a Windows/macOS control machine) the
+//!   same list is derived from the release's kubeadm `constants.go` upstream.
+//!   Either way each image's multi-arch index digest is then fetched with an
 //!   anonymous registry HEAD (`docker-content-digest`), zone-rewritten when
 //!   the CN mirror zone is active.
 //!
@@ -57,10 +60,15 @@ pub async fn k8s_manifest_for(
 }
 
 /// The bundle manifest re-pinned to `target` for every architecture in
-/// `arches`. Used by an online `create cluster`: the control-plane image
-/// list is resolved once with the host's kubeadm (the list is
-/// architecture-independent), while each architecture's binaries get
+/// `arches` — and only those. Used by an online `create cluster` and by
+/// `package create base`: the control-plane image list is resolved once
+/// (it is architecture-independent), while each architecture's binaries get
 /// their own dl.k8s.io `.sha256` pin.
+///
+/// No local kubeadm is required: the image list is the target's own
+/// `kubeadm config images list` when this Linux host can run that binary,
+/// and the release's kubeadm `constants.go` otherwise (see
+/// [`resolve_control_plane_images`]).
 pub async fn k8s_manifest_for_arches(
     target: &Version,
     arches: &[Arch],
@@ -71,27 +79,43 @@ pub async fn k8s_manifest_for_arches(
             "no node architectures to resolve Kubernetes v{target} for"
         ));
     }
-    // Resolve images through the host arch: kubeadm is executed locally,
-    // and `config images list` is identical for amd64 and arm64.
-    let host = Arch::host()?;
-    let mut manifest = k8s_manifest_for(target, host, zone).await?;
+    let mut manifest = ArtifactManifest::embedded()?;
+    reset_kubernetes_binaries(&mut manifest, target)?;
     for arch in arches {
-        if *arch != host {
+        if missing_binary_pin(&manifest, &format!("linux-{}", arch.as_str())).is_some() {
             add_kubernetes_binary_pins(&mut manifest, target, *arch).await?;
         }
     }
+
+    // The target's kubeadm runs only on a Linux host of the same arch. A host
+    // outside `arches` gets pinned for that probe only — and dropped again
+    // below. Nothing else needs that pin, so when it cannot be fetched the
+    // probe is merely skipped.
+    let host = Arch::host().ok().filter(|host| runs_kubeadm_locally(*host));
+    let probe_only = host.filter(|host| !arches.contains(host));
+    let probe = match probe_only {
+        Some(host) => match add_kubernetes_binary_pins(&mut manifest, target, host).await {
+            Ok(()) => Some(host),
+            Err(reason) => {
+                eprintln!("[manifest] warn: {reason}; skipping the local kubeadm probe");
+                None
+            }
+        },
+        None => host,
+    };
+    let images =
+        resolve_control_plane_images(&manifest, target, probe.unwrap_or(arches[0]), zone).await?;
+    if let Some(host) = probe_only {
+        drop_kubernetes_binary_pins(&mut manifest, host);
+    }
+    pin_control_plane_images(&mut manifest, &images, zone).await?;
+
     for arch in arches {
         let key = format!("linux-{}", arch.as_str());
-        for name in KUBE_BINS {
-            let pinned = manifest
-                .get(name)
-                .and_then(|entry| entry.sha256.get(&key))
-                .is_some();
-            if !pinned {
-                return Err(miette::miette!(
-                    "dynamic manifest for v{target} lacks the {name} pin for {key}"
-                ));
-            }
+        if let Some(name) = missing_binary_pin(&manifest, &key) {
+            return Err(miette::miette!(
+                "dynamic manifest for v{target} lacks the {name} pin for {key}"
+            ));
         }
     }
     Ok(manifest)
@@ -110,30 +134,8 @@ pub async fn k8s_manifest_for_from(
     let mut manifest = ArtifactManifest::embedded()?;
     pin_kubernetes_binaries(&mut manifest, target, arch).await?;
 
-    eprintln!("[manifest] resolving control-plane images for v{target} via kubeadm ...");
-    let kubeadm = fetch_kubeadm(&manifest, target, arch, zone).await?;
-    let listing = kubeadm_images_list(kubeadm, target.clone()).await?;
-    let images = parse_kubeadm_images(&listing);
-    let missing = missing_images(&images);
-    if !missing.is_empty() {
-        return Err(miette::miette!(
-            "kubeadm v{target} did not list expected control-plane image(s): {}",
-            missing.join(", ")
-        ));
-    }
-
-    let mut pinned = Vec::with_capacity(images.len());
-    for image in &images {
-        let digest = fetch_image_digest(&image.reference(), zone)
-            .await
-            .map_err(|e| miette::miette!("resolve digest for {}: {e}", image.reference()))?;
-        pinned.push((image.clone(), digest));
-    }
-    let changed = apply_image_pins(&mut manifest, &pinned)?;
-    eprintln!(
-        "[manifest] {changed}/{} control-plane images differ from the embedded pins",
-        images.len()
-    );
+    let images = resolve_control_plane_images(&manifest, target, arch, zone).await?;
+    pin_control_plane_images(&mut manifest, &images, zone).await?;
     Ok(manifest)
 }
 
@@ -166,16 +168,17 @@ async fn pin_kubernetes_binaries(
     target: &Version,
     arch: Arch,
 ) -> Result<()> {
-    for name in KUBE_BINS {
-        let sha = fetch_binary_sha(target, arch, name).await?;
-        let entry = manifest
-            .artifacts
-            .iter_mut()
-            .find(|e| e.name == name)
-            .ok_or_else(|| miette::miette!("embedded manifest has no `{name}` entry"))?;
+    reset_kubernetes_binaries(manifest, target)?;
+    add_kubernetes_binary_pins(manifest, target, arch).await
+}
+
+/// Start the Kubernetes binaries over at `target`: their version moves and
+/// every embedded pin is dropped, so only the architectures pinned
+/// afterwards stay covered.
+fn reset_kubernetes_binaries(manifest: &mut ArtifactManifest, target: &Version) -> Result<()> {
+    for entry in kube_binary_entries(manifest) {
         entry.version = target.to_string();
         entry.sha256.clear();
-        entry.sha256.insert(format!("linux-{}", arch.as_str()), sha);
     }
     Ok(())
 }
@@ -200,6 +203,33 @@ async fn add_kubernetes_binary_pins(
     Ok(())
 }
 
+/// Drop one architecture's Kubernetes binary pins: the host pin that only
+/// served a local kubeadm probe leaves nothing behind in the manifest.
+fn drop_kubernetes_binary_pins(manifest: &mut ArtifactManifest, arch: Arch) {
+    let key = format!("linux-{}", arch.as_str());
+    for entry in kube_binary_entries(manifest) {
+        entry.sha256.remove(&key);
+    }
+}
+
+/// The first Kubernetes binary without a pin for `key` (`linux-amd64`).
+fn missing_binary_pin(manifest: &ArtifactManifest, key: &str) -> Option<&'static str> {
+    KUBE_BINS.iter().copied().find(|name| {
+        !manifest
+            .get(name)
+            .is_some_and(|entry| entry.sha256.contains_key(key))
+    })
+}
+
+fn kube_binary_entries(
+    manifest: &mut ArtifactManifest,
+) -> impl Iterator<Item = &mut crate::artifact::ArtifactEntry> {
+    manifest
+        .artifacts
+        .iter_mut()
+        .filter(|entry| KUBE_BINS.contains(&entry.name.as_str()))
+}
+
 /// Fetch and validate one dl.k8s.io `.sha256` pin.
 async fn fetch_binary_sha(target: &Version, arch: Arch, name: &str) -> Result<String> {
     let sha_url = format!(
@@ -220,7 +250,8 @@ async fn fetch_binary_sha(target: &Version, arch: Arch, name: &str) -> Result<St
 
 /// Fetch the target kubeadm from the artifact store (checksum-verified
 /// against the pin installed by [`pin_kubernetes_binaries`]) and make it
-/// executable locally so its image list can be queried.
+/// executable locally so its image list can be queried. Executing it is
+/// another matter: see [`runs_kubeadm_locally`].
 async fn fetch_kubeadm(
     manifest: &ArtifactManifest,
     target: &Version,
@@ -231,13 +262,17 @@ async fn fetch_kubeadm(
     let spec = manifest.spec("kubeadm", arch)?;
     debug_assert_eq!(&spec.version, &target.to_string());
     let path = store.fetch(&spec, zone).await?;
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(&path)
-        .map_err(|e| miette::miette!("stat {}: {e}", path.display()))?
-        .permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms)
-        .map_err(|e| miette::miette!("chmod {}: {e}", path.display()))?;
+    // The execute bit is a Unix mode; other hosts never run the binary.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path)
+            .map_err(|e| miette::miette!("stat {}: {e}", path.display()))?
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms)
+            .map_err(|e| miette::miette!("chmod {}: {e}", path.display()))?;
+    }
     Ok(path)
 }
 
@@ -347,6 +382,245 @@ fn missing_images(images: &[ImageRef]) -> Vec<&'static str> {
         .collect()
 }
 
+/// The control-plane images kubeadm pulls for `target`: the exact list
+/// (apiserver, controller-manager, scheduler, proxy, etcd, coredns, pause).
+///
+/// The authoritative source comes first: the target release's own kubeadm,
+/// fetched and checksum-verified, answers `config images list` from its
+/// compiled-in constants — but only a Linux host of the same arch can run it
+/// ([`runs_kubeadm_locally`]). Anywhere else, or when that local run fails,
+/// the same constants are read from the release's `constants.go` upstream,
+/// with the reason on stderr.
+async fn resolve_control_plane_images(
+    manifest: &ArtifactManifest,
+    target: &Version,
+    arch: Arch,
+    zone: crate::zone::Zone,
+) -> Result<Vec<ImageRef>> {
+    let local = if runs_kubeadm_locally(arch) {
+        eprintln!("[manifest] resolving control-plane images for v{target} via kubeadm ...");
+        local_kubeadm_images(manifest, target, arch, zone)
+            .await
+            .map_err(|reason| format!("warn: {reason}"))
+    } else {
+        Err(no_local_kubeadm_reason(arch))
+    };
+    let images = match local {
+        Ok(images) => images,
+        Err(reason) => {
+            eprintln!("[manifest] {reason}");
+            eprintln!(
+                "[manifest] resolving control-plane images for v{target} from the upstream kubeadm constants"
+            );
+            resolve_control_plane_images_upstream(target).await?
+        }
+    };
+    let missing = missing_images(&images);
+    if !missing.is_empty() {
+        return Err(miette::miette!(
+            "kubeadm v{target} did not list expected control-plane image(s): {}",
+            missing.join(", ")
+        ));
+    }
+    Ok(images)
+}
+
+/// True when this host can execute the `arch` kubeadm: it is a Linux ELF
+/// binary, and only a matching CPU arch can run it.
+fn runs_kubeadm_locally(arch: Arch) -> bool {
+    cfg!(target_os = "linux") && Arch::host().ok() == Some(arch)
+}
+
+/// Why the target's kubeadm cannot run on this host.
+fn no_local_kubeadm_reason(arch: Arch) -> String {
+    if !cfg!(target_os = "linux") {
+        return "local kubeadm execution needs a Linux host".to_string();
+    }
+    match Arch::host().ok() {
+        Some(host) => format!("this {host} host cannot run the {arch} kubeadm"),
+        None => format!(
+            "this {} host cannot run the {arch} kubeadm",
+            std::env::consts::ARCH
+        ),
+    }
+}
+
+/// `kubeadm config images list` from the target's verified kubeadm, run on
+/// this host. Only meaningful when [`runs_kubeadm_locally`] holds.
+async fn local_kubeadm_images(
+    manifest: &ArtifactManifest,
+    target: &Version,
+    arch: Arch,
+    zone: crate::zone::Zone,
+) -> Result<Vec<ImageRef>> {
+    let kubeadm = fetch_kubeadm(manifest, target, arch, zone).await?;
+    let listing = kubeadm_images_list(kubeadm, target.clone()).await?;
+    Ok(parse_kubeadm_images(&listing))
+}
+
+/// The control-plane image list from the target release's kubeadm
+/// `constants.go`: the source its compiled-in `config images list` answers
+/// from. Plain HTTPS, so no local binary is needed and any host OS or arch
+/// can do it.
+async fn resolve_control_plane_images_upstream(target: &Version) -> Result<Vec<ImageRef>> {
+    let url = format!(
+        "https://raw.githubusercontent.com/kubernetes/kubernetes/v{target}/cmd/kubeadm/app/constants/constants.go"
+    );
+    let source = fetch_text(&url)
+        .await
+        .map_err(|e| miette::miette!("fetch {url}: {e}"))?;
+    parse_kubeadm_constants(&source, target)
+}
+
+/// The control-plane image list as kubeadm composes it for `target` from
+/// its `constants.go`: the four Kubernetes images carry the release tag,
+/// CoreDNS and pause use their constants as tagged, and etcd follows
+/// `EtcdSupportedVersion`.
+fn parse_kubeadm_constants(source: &str, target: &Version) -> Result<Vec<ImageRef>> {
+    let coredns = go_string_const(source, "CoreDNSVersion").ok_or_else(|| {
+        miette::miette!("kubeadm constants.go for v{target} declares no CoreDNSVersion")
+    })?;
+    let pause = go_string_const(source, "PauseVersion").ok_or_else(|| {
+        miette::miette!("kubeadm constants.go for v{target} declares no PauseVersion")
+    })?;
+    let etcd = etcd_version_for(source, target)?;
+    let kubernetes = format!("v{target}");
+    let release_images = [
+        "kube-apiserver",
+        "kube-controller-manager",
+        "kube-scheduler",
+        "kube-proxy",
+    ]
+    .map(|name| image(name, &format!("registry.k8s.io/{name}"), &kubernetes));
+    let addon_images = [
+        image("coredns", "registry.k8s.io/coredns/coredns", coredns),
+        image("pause", "registry.k8s.io/pause", pause),
+        image("etcd", "registry.k8s.io/etcd", &etcd),
+    ];
+    Ok(release_images.into_iter().chain(addon_images).collect())
+}
+
+fn image(name: &'static str, repository: &str, tag: &str) -> ImageRef {
+    ImageRef {
+        name: name.to_string(),
+        repository: repository.to_string(),
+        tag: tag.to_string(),
+    }
+}
+
+/// kubeadm's `EtcdSupportedVersion` for the target: the `SupportedEtcdVersion`
+/// entry for its minor, else the nearest entry when the minor lies outside
+/// the map, else `DefaultEtcdVersion` — which kubeadm's `images.go` uses
+/// whenever the lookup fails (an empty map, or a minor in a gap between keys).
+fn etcd_version_for(source: &str, target: &Version) -> Result<String> {
+    let supported = etcd_supported_versions(source, target);
+    let get = |key: u8| {
+        supported
+            .iter()
+            .find(|(minor, _)| *minor == key)
+            .map(|(_, version)| version.as_str())
+    };
+    let minors = || supported.iter().map(|(minor, _)| *minor);
+    // Go: uint8(kubernetesVersion.Minor()).
+    let desired = target.minor as u8;
+    let nearest = match (minors().min(), minors().max()) {
+        (Some(min), _) if desired < min => get(min),
+        (_, Some(max)) if desired > max => get(max),
+        _ => None,
+    };
+    Ok(get(desired)
+        .or(nearest)
+        .or_else(|| go_string_const(source, "DefaultEtcdVersion"))
+        .ok_or_else(|| {
+            miette::miette!(
+                "kubeadm constants.go for v{target} declares no etcd version for minor {}",
+                target.minor
+            )
+        })?
+        .to_string())
+}
+
+/// The `(minor, etcd version)` entries of the `SupportedEtcdVersion` map,
+/// as far as they resolve statically.
+fn etcd_supported_versions(source: &str, target: &Version) -> Vec<(u8, String)> {
+    let Some(body) = go_map_body(source, "SupportedEtcdVersion") else {
+        return Vec::new();
+    };
+    body.split(',')
+        .filter_map(|entry| {
+            let (key, value) = entry.split_once(':')?;
+            let value = go_quoted(value.trim())?;
+            Some((etcd_minor_key(key.trim(), target)?, value.to_string()))
+        })
+        .collect()
+}
+
+/// A `SupportedEtcdVersion` key as a Kubernetes minor: a number, or the
+/// release-relative `getSkewedKubernetesVersion(n)` some release branches
+/// use — the release's own minor, which is the target's, plus `n`.
+fn etcd_minor_key(key: &str, target: &Version) -> Option<u8> {
+    if let Ok(minor) = key.parse() {
+        return Some(minor);
+    }
+    let skew = key
+        .split_once("getSkewedKubernetesVersion(")?
+        .1
+        .split(')')
+        .next()?
+        .trim()
+        .parse::<i64>()
+        .ok()?;
+    u8::try_from(target.minor as i64 + skew).ok()
+}
+
+/// The value of the Go string constant `NAME = "…"`.
+fn go_string_const<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    let rest = go_declaration(source, name)?;
+    let line = rest.split_once('\n').map_or(rest, |(line, _)| line);
+    go_quoted(line.trim_end())
+}
+
+/// The entries inside the braces of the Go map literal
+/// `NAME = map[…]{"key": "value", …}`.
+fn go_map_body<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    let rest = go_declaration(source, name)?;
+    let open = rest.find('{')? + 1;
+    let mut quoted = false;
+    let close = rest[open..].find(|c| match c {
+        '"' => {
+            quoted = !quoted;
+            false
+        }
+        '}' => !quoted,
+        _ => false,
+    })? + open;
+    Some(&rest[open..close])
+}
+
+/// The source after the `=` of the Go declaration `NAME = …`. The
+/// declaration must start its line, so the doc comment naming the constant
+/// just above it never matches.
+fn go_declaration<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    let at = source
+        .match_indices(name)
+        .find(|(at, found)| {
+            let line_start = source[..*at].rfind('\n').map_or(0, |i| i + 1);
+            let rest = &source[*at + found.len()..];
+            source[line_start..*at].trim().is_empty() && rest.trim_start().starts_with('=')
+        })?
+        .0;
+    let rest = &source[at + name.len()..];
+    Some(rest.split_once('=')?.1.trim_start())
+}
+
+/// The contents of a Go string literal `"…"`; escapes are not interpreted,
+/// so a value containing one is not accepted.
+fn go_quoted(literal: &str) -> Option<&str> {
+    let inner = literal.strip_prefix('"')?;
+    let value = &inner[..inner.find('"')?];
+    (!value.is_empty() && !value.contains('\\')).then_some(value)
+}
+
 /// Update each image entry's version and sha256 pins. Returns how many
 /// entries actually changed (version or digest) versus the embedded pins.
 fn apply_image_pins(
@@ -394,6 +668,28 @@ fn apply_image_pins(
         }
     }
     Ok(changed)
+}
+
+/// Fetch every control-plane image's multi-arch index digest and update the
+/// manifest's image pins.
+async fn pin_control_plane_images(
+    manifest: &mut ArtifactManifest,
+    images: &[ImageRef],
+    zone: crate::zone::Zone,
+) -> Result<()> {
+    let mut pinned = Vec::with_capacity(images.len());
+    for image in images {
+        let digest = fetch_image_digest(&image.reference(), zone)
+            .await
+            .map_err(|e| miette::miette!("resolve digest for {}: {e}", image.reference()))?;
+        pinned.push((image.clone(), digest));
+    }
+    let changed = apply_image_pins(manifest, &pinned)?;
+    eprintln!(
+        "[manifest] {changed}/{} control-plane images differ from the embedded pins",
+        images.len()
+    );
+    Ok(())
 }
 
 /// Fetch an image's index digest, preferring the zone-rewritten registry and
@@ -517,6 +813,8 @@ async fn fetch_text(url: &str) -> std::result::Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     const LIST_FIXTURE: &str = "\
@@ -527,6 +825,92 @@ registry.k8s.io/kube-proxy:v1.34.1
 registry.k8s.io/coredns/coredns:v1.12.0
 registry.k8s.io/pause:3.10
 registry.k8s.io/etcd:3.5.21-0
+";
+
+    /// The declarations kubeadm v1.38.0 derives its image list from
+    /// (`cmd/kubeadm/app/constants/constants.go`, trimmed to the relevant
+    /// part, comments included: they name the constants too).
+    const CONSTANTS_V1_38: &str = "\
+	// DefaultEtcdVersion indicates the default etcd version that kubeadm uses
+	DefaultEtcdVersion = \"3.7.3-0\"
+
+	// CoreDNSImageName specifies the name of the image for CoreDNS add-on
+	CoreDNSImageName = \"coredns\"
+
+	// CoreDNSVersion is the version of CoreDNS to be deployed if it is used
+	CoreDNSVersion = \"v1.15.0\"
+
+	// PauseVersion indicates the default pause image version for kubeadm
+	PauseVersion = \"3.10.2\"
+
+	// SupportedEtcdVersion lists officially supported etcd versions with corresponding
+	// Kubernetes releases.
+	SupportedEtcdVersion = map[uint8]string{
+		35: \"3.7.3-0\",
+		36: \"3.7.3-0\",
+		37: \"3.7.3-0\",
+	}
+";
+
+    /// v1.34.1, where the newest minor maps to a different etcd than the
+    /// rest: which key wins is observable in the result.
+    const CONSTANTS_V1_34: &str = "\
+	DefaultEtcdVersion = \"3.6.4-0\"
+	CoreDNSVersion = \"v1.12.1\"
+	PauseVersion = \"3.10.1\"
+	SupportedEtcdVersion = map[uint8]string{
+		31: \"3.5.21-0\",
+		32: \"3.5.21-0\",
+		33: \"3.5.21-0\",
+		34: \"3.6.4-0\",
+	}
+";
+
+    /// v1.35.0, which keys its map by skew from the release's own minor.
+    const CONSTANTS_V1_35: &str = "\
+	DefaultEtcdVersion = \"3.6.6-0\"
+	CoreDNSVersion = \"v1.13.1\"
+	PauseVersion = \"3.10.1\"
+	SupportedEtcdVersion = map[uint8]string{
+		uint8(getSkewedKubernetesVersion(-2).Minor()): \"3.5.24-0\",
+		uint8(getSkewedKubernetesVersion(-1).Minor()): \"3.6.6-0\",
+		uint8(getSkewedKubernetesVersion(0).Minor()):  \"3.6.6-0\",
+	}
+";
+
+    /// What the v1.34.1 kubeadm itself prints for `config images list
+    /// --kubernetes-version v1.34.1` (captured on Linux).
+    const KUBEADM_LIST_V1_34_1: &str = "\
+registry.k8s.io/kube-apiserver:v1.34.1
+registry.k8s.io/kube-controller-manager:v1.34.1
+registry.k8s.io/kube-scheduler:v1.34.1
+registry.k8s.io/kube-proxy:v1.34.1
+registry.k8s.io/coredns/coredns:v1.12.1
+registry.k8s.io/pause:3.10.1
+registry.k8s.io/etcd:3.6.4-0
+";
+
+    /// The same command on v1.35.0.
+    const KUBEADM_LIST_V1_35: &str = "\
+registry.k8s.io/kube-apiserver:v1.35.0
+registry.k8s.io/kube-controller-manager:v1.35.0
+registry.k8s.io/kube-scheduler:v1.35.0
+registry.k8s.io/kube-proxy:v1.35.0
+registry.k8s.io/coredns/coredns:v1.13.1
+registry.k8s.io/pause:3.10.1
+registry.k8s.io/etcd:3.6.6-0
+";
+
+    /// What the v1.38.0 kubeadm prints for the same command: its own minor
+    /// sits past the map's newest key, and the binary lands on that entry.
+    const KUBEADM_LIST_V1_38: &str = "\
+registry.k8s.io/kube-apiserver:v1.38.0
+registry.k8s.io/kube-controller-manager:v1.38.0
+registry.k8s.io/kube-scheduler:v1.38.0
+registry.k8s.io/kube-proxy:v1.38.0
+registry.k8s.io/coredns/coredns:v1.15.0
+registry.k8s.io/pause:3.10.2
+registry.k8s.io/etcd:3.7.3-0
 ";
 
     const DIGEST: &str = "9f2b1e6d0c3a4b5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5";
@@ -570,6 +954,238 @@ registry.k8s.io/etcd:3.5.21-0
         let listing = LIST_FIXTURE.replace("registry.k8s.io/etcd:3.5.21-0\n", "");
         let images = parse_kubeadm_images(&listing);
         assert_eq!(missing_images(&images), vec!["etcd"]);
+    }
+
+    /// The etcd tag `parse_kubeadm_constants` derives for a target.
+    fn etcd_tag(source: &str, target: &str) -> String {
+        let images = parse_kubeadm_constants(source, &v(target)).unwrap();
+        images
+            .iter()
+            .find(|i| i.name == "etcd")
+            .unwrap()
+            .tag
+            .clone()
+    }
+
+    /// `name -> registry/repo:tag`, the comparable shape of an image list.
+    fn by_name(images: &[ImageRef]) -> BTreeMap<&str, String> {
+        images
+            .iter()
+            .map(|i| (i.name.as_str(), i.reference()))
+            .collect()
+    }
+
+    #[test]
+    fn constants_list_every_control_plane_image() {
+        let images = parse_kubeadm_constants(CONSTANTS_V1_38, &v("1.38.0")).unwrap();
+        assert_eq!(
+            by_name(&images),
+            BTreeMap::from([
+                (
+                    "kube-apiserver",
+                    "registry.k8s.io/kube-apiserver:v1.38.0".to_string()
+                ),
+                (
+                    "kube-controller-manager",
+                    "registry.k8s.io/kube-controller-manager:v1.38.0".to_string(),
+                ),
+                (
+                    "kube-scheduler",
+                    "registry.k8s.io/kube-scheduler:v1.38.0".to_string()
+                ),
+                (
+                    "kube-proxy",
+                    "registry.k8s.io/kube-proxy:v1.38.0".to_string()
+                ),
+                (
+                    "coredns",
+                    "registry.k8s.io/coredns/coredns:v1.15.0".to_string()
+                ),
+                ("pause", "registry.k8s.io/pause:3.10.2".to_string()),
+                ("etcd", "registry.k8s.io/etcd:3.7.3-0".to_string()),
+            ])
+        );
+        assert_eq!(images.len(), CONTROL_PLANE_IMAGES.len());
+        assert!(missing_images(&images).is_empty());
+        // Shaped exactly like kubeadm's own listing: fed back through the
+        // listing parser it yields the same references.
+        let listing: String = images
+            .iter()
+            .map(|i| format!("{}\n", i.reference()))
+            .collect();
+        assert_eq!(by_name(&parse_kubeadm_images(&listing)), by_name(&images));
+    }
+
+    #[test]
+    fn constants_reproduce_kubeadms_own_listing() {
+        // The upstream fallback and the binary must agree on a release's
+        // images, name for name: for a minor the map lists (by number and
+        // by skew), and for the release that sits past its newest key.
+        for (source, target, listing) in [
+            (CONSTANTS_V1_34, "1.34.1", KUBEADM_LIST_V1_34_1),
+            (CONSTANTS_V1_35, "1.35.0", KUBEADM_LIST_V1_35),
+            (CONSTANTS_V1_38, "1.38.0", KUBEADM_LIST_V1_38),
+        ] {
+            let derived = parse_kubeadm_constants(source, &v(target)).unwrap();
+            assert_eq!(
+                by_name(&derived),
+                by_name(&parse_kubeadm_images(listing)),
+                "v{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn constants_pick_the_exact_minor_key() {
+        // 34 is v1.34's newest key and 33 the one below it: each is its own.
+        assert_eq!(etcd_tag(CONSTANTS_V1_34, "1.34.1"), "3.6.4-0");
+        assert_eq!(etcd_tag(CONSTANTS_V1_34, "1.33.7"), "3.5.21-0");
+        assert_eq!(etcd_tag(CONSTANTS_V1_38, "1.36.4"), "3.7.3-0");
+    }
+
+    #[test]
+    fn constants_take_the_newest_entry_above_the_max_key() {
+        // v1.38.0's own map stops at 37: the release's minor is one past it.
+        assert_eq!(etcd_tag(CONSTANTS_V1_38, "1.38.0"), "3.7.3-0");
+        assert_eq!(etcd_tag(CONSTANTS_V1_34, "1.36.0"), "3.6.4-0");
+    }
+
+    #[test]
+    fn constants_take_the_oldest_entry_below_the_min_key() {
+        assert_eq!(etcd_tag(CONSTANTS_V1_34, "1.30.0"), "3.5.21-0");
+        assert_eq!(etcd_tag(CONSTANTS_V1_38, "1.34.9"), "3.7.3-0");
+    }
+
+    #[test]
+    fn constants_require_coredns_and_pause_versions() {
+        // The doc comments still name both: only the declarations count.
+        let no_coredns = CONSTANTS_V1_38.replace("CoreDNSVersion = \"v1.15.0\"", "");
+        let err = parse_kubeadm_constants(&no_coredns, &v("1.38.0")).unwrap_err();
+        assert!(err.to_string().contains("CoreDNSVersion"), "{err}");
+
+        let no_pause = CONSTANTS_V1_38.replace("PauseVersion = \"3.10.2\"", "");
+        let err = parse_kubeadm_constants(&no_pause, &v("1.38.0")).unwrap_err();
+        assert!(err.to_string().contains("PauseVersion"), "{err}");
+
+        // An empty tag is no tag.
+        let empty = CONSTANTS_V1_38.replace("\"v1.15.0\"", "\"\"");
+        assert!(parse_kubeadm_constants(&empty, &v("1.38.0")).is_err());
+    }
+
+    #[test]
+    fn constants_fall_back_to_the_default_etcd_version() {
+        let source = |map: &str| {
+            format!(
+                "DefaultEtcdVersion = \"3.6.0-0\"\nCoreDNSVersion = \"v1.12.1\"\n\
+                 PauseVersion = \"3.10\"\n{map}"
+            )
+        };
+        let map = |entries: &str| format!("SupportedEtcdVersion = map[uint8]string{{{entries}}}");
+        let gapped = map("33: \"3.5.21-0\", 37: \"3.7.3-0\",");
+
+        // An empty map, a minor in a gap between keys (where kubeadm's own
+        // lookup errors) and no map at all all end at the default.
+        assert_eq!(etcd_tag(&source(&map("")), "1.34.1"), "3.6.0-0");
+        assert_eq!(etcd_tag(&source(&gapped), "1.34.1"), "3.6.0-0");
+        assert_eq!(etcd_tag(&source(""), "1.34.1"), "3.6.0-0");
+        // Outside the map, the nearest entry still wins over the default.
+        assert_eq!(etcd_tag(&source(&gapped), "1.38.0"), "3.7.3-0");
+        assert_eq!(etcd_tag(&source(&gapped), "1.30.0"), "3.5.21-0");
+        // With none of the three there is no etcd version to pin.
+        let no_etcd = source(&map("")).replace("DefaultEtcdVersion = \"3.6.0-0\"", "");
+        assert!(parse_kubeadm_constants(&no_etcd, &v("1.34.1")).is_err());
+    }
+
+    #[test]
+    fn constants_resolve_release_relative_keys() {
+        // v1.35.0 keys its map by skew from the release's own minor, which
+        // is the target's: a release's file is only ever read for it.
+        let target = v("1.35.3");
+        assert_eq!(etcd_minor_key("36", &target), Some(36));
+        assert_eq!(
+            etcd_minor_key("uint8(getSkewedKubernetesVersion(0).Minor())", &target),
+            Some(35)
+        );
+        assert_eq!(
+            etcd_minor_key("uint8(getSkewedKubernetesVersion(-2).Minor())", &target),
+            Some(33)
+        );
+        assert_eq!(etcd_minor_key("foo().Minor()", &target), None);
+        assert_eq!(
+            etcd_minor_key("uint8(getSkewedKubernetesVersion(-40).Minor())", &target),
+            None
+        );
+
+        // A key that resolves to no minor is not an entry, so it does not
+        // sway the nearest-end lookup either.
+        let mixed = map_with("foo().Minor(): \"9.9.9-0\", 36: \"3.6.2-0\",");
+        assert_eq!(etcd_tag(&mixed, "1.40.0"), "3.6.2-0");
+    }
+
+    /// A constants file with just this `SupportedEtcdVersion` body.
+    fn map_with(entries: &str) -> String {
+        format!(
+            "DefaultEtcdVersion = \"3.6.0-0\"\nCoreDNSVersion = \"v1.12.1\"\n\
+             PauseVersion = \"3.10\"\nSupportedEtcdVersion = map[uint8]string{{{entries}}}"
+        )
+    }
+
+    #[test]
+    fn local_kubeadm_needs_linux_and_a_matching_arch() {
+        // This host runs only its own arch's kubeadm, and only on Linux.
+        let host = Arch::host().unwrap();
+        assert_eq!(runs_kubeadm_locally(host), cfg!(target_os = "linux"));
+        assert_eq!(
+            runs_kubeadm_locally(Arch::Amd64),
+            cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        );
+        assert_eq!(
+            runs_kubeadm_locally(Arch::Arm64),
+            cfg!(all(target_os = "linux", target_arch = "aarch64"))
+        );
+        let reason = no_local_kubeadm_reason(host);
+        assert_eq!(reason.contains("Linux host"), !cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn only_requested_arches_stay_pinned() {
+        // The embedded release's pins go first, for every arch.
+        let mut manifest = ArtifactManifest::embedded().unwrap();
+        let kubeadm = manifest.get("kubeadm").unwrap();
+        assert_eq!(kubeadm.sha256.len(), 2);
+        reset_kubernetes_binaries(&mut manifest, &v("1.38.0")).unwrap();
+        for arch in [Arch::Amd64, Arch::Arm64] {
+            assert_eq!(
+                missing_binary_pin(&manifest, &format!("linux-{}", arch.as_str())),
+                Some("kubeadm")
+            );
+        }
+
+        // An amd64 build host resolving arm64 only pins itself for the
+        // kubeadm probe; that pin is dropped again afterwards.
+        for (arch, sha) in [(Arch::Amd64, 'a'), (Arch::Arm64, 'b')] {
+            for entry in kube_binary_entries(&mut manifest) {
+                entry.sha256.insert(
+                    format!("linux-{}", arch.as_str()),
+                    sha.to_string().repeat(64),
+                );
+            }
+        }
+        drop_kubernetes_binary_pins(&mut manifest, Arch::Amd64);
+        for name in KUBE_BINS {
+            let entry = manifest.get(name).unwrap();
+            assert_eq!(entry.version, "1.38.0");
+            assert_eq!(entry.sha256.keys().collect::<Vec<_>>(), ["linux-arm64"]);
+            assert_eq!(entry.sha256.values().collect::<Vec<_>>(), [&"b".repeat(64)]);
+        }
+        assert_eq!(missing_binary_pin(&manifest, "linux-arm64"), None);
+        assert_eq!(
+            missing_binary_pin(&manifest, "linux-amd64"),
+            Some("kubeadm")
+        );
+        // Unrelated binaries keep their embedded pins.
+        assert_eq!(manifest.get("containerd").unwrap().version, "2.1.4");
+        assert_eq!(manifest.get("containerd").unwrap().sha256.len(), 2);
     }
 
     #[test]
