@@ -128,7 +128,7 @@ pub(crate) mod test_util {
             files: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         };
         task.apply(&session).await.expect("task applies");
-        let files = session.files.into_inner().unwrap();
+        let mut files = session.files.into_inner().unwrap();
         String::from_utf8(
             files
                 .remove(path)
