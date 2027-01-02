@@ -1,0 +1,72 @@
+[package]
+name = "kurin-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "kurin_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kurin-ui"
+path = "src/main.rs"
+
+[features]
+default = []
+web = [
+    "dioxus/web",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:web-sys",
+    "dep:js-sys",
+]
+desktop = [
+    "dioxus/desktop",
+    "dep:reqwest",
+    "dep:tokio",
+]
+
+[dependencies]
+dioxus = { version = "0.7", features = ["router"] }
+serde.workspace = true
+serde_json.workspace = true
+semver.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
+
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", optional = true, features = [
+    "Window",
+    "Document",
+    "Location",
+    "History",
+    "Storage",
+    "Headers",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "RequestCredentials",
+    "Response",
+    "EventSource",
+    "MessageEvent",
+    "Event",
+    "ErrorEvent",
+    "EventTarget",
+    "Blob",
+    "BlobPropertyBag",
+    "Url",
+    "HtmlElement",
+    "HtmlAnchorElement",
+    "Element",
+] }
+
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "cookies",
+    "stream",
+    "rustls-tls",
+], optional = true }
+tokio = { workspace = true, optional = true }

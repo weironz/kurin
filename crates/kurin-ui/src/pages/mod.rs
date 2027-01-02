@@ -1,0 +1,10 @@
+pub mod about;
+pub mod addons;
+pub mod cluster_danger;
+pub mod cluster_detail;
+pub mod cluster_upgrade;
+pub mod clusters;
+pub mod new_cluster;
+pub mod operation_detail;
+pub mod operations;
+pub mod packages;
