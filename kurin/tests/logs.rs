@@ -394,7 +394,14 @@ mod pipeline {
         );
         assert!(stdout.contains("2 stdout line(s)"), "{stdout}");
         assert!(
-            stdout.lines().any(|line| line.starts_with("2026-")),
+            stdout.lines().any(|line| {
+                let bytes = line.as_bytes();
+                bytes.len() >= 24
+                    && bytes[4] == b'-'
+                    && bytes[7] == b'-'
+                    && bytes[10] == b'T'
+                    && bytes[23] == b'Z'
+            }),
             "timestamps missing: {stdout}"
         );
     }
