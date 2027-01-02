@@ -75,8 +75,8 @@ pub fn ClusterUpgradeDialog(
     let mut submitting = use_signal(|| false);
     let mut was_open = use_signal(|| false);
 
-    use_effect(move || {
-        let prev = *was_open.read();
+    use_effect(use_reactive!(|open| {
+        let prev = *was_open.peek();
         if open && !prev {
             target.set(String::new());
             batch.set("1".to_string());
@@ -85,8 +85,10 @@ pub fn ClusterUpgradeDialog(
             batch_error.set(None);
             submit_error.set(None);
         }
-        was_open.set(open);
-    });
+        if prev != open {
+            was_open.set(open);
+        }
+    }));
 
     let trigger_submit = move |cluster_name: String, dry_run: bool| {
         if busy || *submitting.read() {

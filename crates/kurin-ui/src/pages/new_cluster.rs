@@ -87,6 +87,16 @@ pub fn NewClusterPage() -> Element {
         let current_form = form.read().clone();
         let current_catalog = catalog.read().clone();
         let current_packages = packages.read().clone();
+        if current_form.template.is_none()
+            && current_form.name.trim().is_empty()
+            && current_form.nodes.is_empty()
+        {
+            let seq = *render_seq.peek() + 1;
+            render_seq.set(seq);
+            validation.set(None);
+            validating.set(false);
+            return;
+        }
         let selected_pkg = current_form
             .package_id
             .as_deref()

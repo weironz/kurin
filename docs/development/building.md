@@ -49,7 +49,7 @@ Linux 编译桌面端前需安装：
 
 ```bash
 sudo apt-get install -y --no-install-recommends \
-  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
 ```
 
 ## 二进制
