@@ -669,3 +669,67 @@ enabled = true
         rendered.values.yaml
     );
 }
+
+#[test]
+fn embedded_local_path_supports_configurable_path() {
+    let catalog = Catalog::embedded().expect("embedded catalog loads");
+    let addon = catalog
+        .addons()
+        .iter()
+        .find(|addon| addon.name() == "local-path")
+        .expect("local-path is in the embedded catalog");
+
+    // Default path stays /opt/local-path-provisioner.
+    let default_cluster = cluster("[addons.local-path]\nenabled = true\n");
+    let default_user = default_cluster.addons.get("local-path").unwrap();
+    let default_rendered = addon
+        .render(
+            &RenderRequest::new(&default_cluster, default_user).zone("global"),
+            &Redactor::new(),
+        )
+        .expect("default local-path renders");
+    assert!(
+        default_rendered.manifests[0]
+            .text
+            .contains(r#""paths": ["/opt/local-path-provisioner"]"#),
+        "{}",
+        default_rendered.manifests[0].text
+    );
+
+    // Custom absolute path overrides the default.
+    let custom_cluster =
+        cluster("[addons.local-path]\nenabled = true\nvalues = { path = \"/data/local-pv\" }\n");
+    let custom_user = custom_cluster.addons.get("local-path").unwrap();
+    let custom_rendered = addon
+        .render(
+            &RenderRequest::new(&custom_cluster, custom_user).zone("global"),
+            &Redactor::new(),
+        )
+        .expect("custom local-path renders");
+    assert!(
+        custom_rendered.manifests[0]
+            .text
+            .contains(r#""paths": ["/data/local-pv"]"#),
+        "{}",
+        custom_rendered.manifests[0].text
+    );
+
+    // Empty, bare "/", and relative paths are rejected by values.schema.json.
+    for bad in ["", "/", "data/local-pv"] {
+        let bad_cluster = cluster(&format!(
+            "[addons.local-path]\nenabled = true\nvalues = {{ path = {bad:?} }}\n"
+        ));
+        let bad_user = bad_cluster.addons.get("local-path").unwrap();
+        let err = addon
+            .render(
+                &RenderRequest::new(&bad_cluster, bad_user).zone("global"),
+                &Redactor::new(),
+            )
+            .expect_err(&format!("path {bad:?} must be rejected"));
+        assert!(
+            err.summary().contains("addons.local-path.values.path"),
+            "{}",
+            err.summary()
+        );
+    }
+}

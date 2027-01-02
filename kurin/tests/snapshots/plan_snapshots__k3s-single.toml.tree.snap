@@ -15,10 +15,10 @@ expression: render_tree(&plan)
 ├── stage: prepare (8 tasks)
 │   ├── prepare/os-baseline@agent01 :: disable swap / firewalld, SELinux permissive
 │   ├── prepare/kernel-deps@agent01 :: ensure conntrack/socat (+recommended ebtables ipset ipvsadm)
-│   ├── prepare/sysctl@agent01 :: modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward
+│   ├── prepare/sysctl@agent01 :: modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward
 │   ├── prepare/os-baseline@server01 :: disable swap / firewalld, SELinux permissive
 │   ├── prepare/kernel-deps@server01 :: ensure conntrack/socat (+recommended ebtables ipset ipvsadm)
-│   ├── prepare/sysctl@server01 :: modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward
+│   ├── prepare/sysctl@server01 :: modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward
 │   ├── prepare/k3s-unit@agent01 :: render + install /etc/systemd/system/k3s.service, enable (not start)
 │   └── prepare/k3s-unit@server01 :: render + install /etc/systemd/system/k3s.service, enable (not start)
 ├── stage: images (0 tasks)

@@ -1,7 +1,7 @@
 # local-path
 
 Rancher [local-path-provisioner](https://github.com/rancher/local-path-provisioner)：
-用节点本地磁盘（`/opt/local-path-provisioner`）提供动态存储，
+用节点本地磁盘（默认 `/opt/local-path-provisioner`，可通过 `path` 配置）提供动态存储，
 StorageClass 名为 `kurin-local-path`，helper Pod 使用 busybox。
 
 - 版本 / version: **0.0.31**（manifest 安装，无 chart；
@@ -17,11 +17,12 @@ StorageClass 名为 `kurin-local-path`，helper Pod 使用 busybox。
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `default-class` | `false` | 设为默认 StorageClass / default StorageClass |
+| `path` | `/opt/local-path-provisioner` | 节点本地 PV 根目录（非空绝对路径） / node-local PV root directory (non-empty absolute path) |
 
 ```toml
 [addons.local-path]
 enabled = true
-values = { default-class = true }
+values = { default-class = true, path = "/data/local-pv" }
 ```
 
 ## 依赖 / dependencies

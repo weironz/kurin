@@ -39,12 +39,20 @@ impl Kubectl {
         self
     }
 
+    /// Path of the kubeconfig passed via `--kubeconfig`.
+    pub(crate) fn kubeconfig(&self) -> &'static str {
+        match self.flavor {
+            Flavor::Kubeadm => "/etc/kubernetes/admin.conf",
+            Flavor::K3s => "/etc/rancher/k3s/k3s.yaml",
+        }
+    }
+
     /// `kubectl --kubeconfig …` / `k3s kubectl --kubeconfig …`, optionally
     /// pinned to the node's own apiserver (HA clusters behind a VIP).
     pub(crate) fn base(&self) -> String {
         let mut base = match self.flavor {
-            Flavor::Kubeadm => "kubectl --kubeconfig /etc/kubernetes/admin.conf".to_string(),
-            Flavor::K3s => "k3s kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml".to_string(),
+            Flavor::Kubeadm => format!("kubectl --kubeconfig {}", self.kubeconfig()),
+            Flavor::K3s => format!("k3s kubectl --kubeconfig {}", self.kubeconfig()),
         };
         if self.local_server_pin {
             base.push_str(" --server https://127.0.0.1:6443");
@@ -197,20 +205,75 @@ impl KubectlApi {
     }
 }
 
+/// Structured non-zero exit error so read-only probes can distinguish a
+/// missing `kubectl`/kubeconfig (fresh host) from a real cluster error.
+#[derive(Debug)]
+struct ExecExitError {
+    script: String,
+    exit_code: i32,
+    stderr: String,
+}
+
+impl std::fmt::Display for ExecExitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` exited {}: {}",
+            self.script, self.exit_code, self.stderr
+        )
+    }
+}
+
+impl std::error::Error for ExecExitError {}
+
+impl miette::Diagnostic for ExecExitError {}
+
+impl ExecExitError {
+    fn new(script: &str, out: &ExecOutput) -> Self {
+        Self {
+            script: script.to_string(),
+            exit_code: out.exit_code,
+            stderr: out.stderr.trim().to_string(),
+        }
+    }
+
+    fn is_missing_client_or_kubeconfig(&self, kubeconfig: &str) -> bool {
+        let stderr = self.stderr.to_ascii_lowercase();
+        let missing_bin = (self.exit_code == 127
+            && (stderr.contains("not found") || stderr.is_empty()))
+            || stderr.contains("kubectl: not found")
+            || stderr.contains("kubectl: command not found")
+            || stderr.contains("k3s: not found")
+            || stderr.contains("k3s: command not found");
+        let missing_kubeconfig = stderr.contains(&kubeconfig.to_ascii_lowercase())
+            && (stderr.contains("no such file or directory") || stderr.contains("does not exist"));
+        missing_bin || missing_kubeconfig
+    }
+}
+
+fn is_missing_report(err: &miette::Report, kubeconfig: &str) -> bool {
+    err.downcast_ref::<ExecExitError>()
+        .is_some_and(|e| e.is_missing_client_or_kubeconfig(kubeconfig))
+}
+
 #[async_trait]
 impl Runner for KubectlApi {
     async fn run(&self, cmd: &Cmd) -> Result<ExecOutput> {
+        let kubeconfig = self.kubectl.kubeconfig();
         let mut last: Option<miette::Report> = None;
         for session in &self.anchors {
             match session.exec_cmd(cmd).await {
                 Ok(out) if out.ok() => return Ok(out),
                 Ok(out) => {
-                    last = Some(miette::miette!(
-                        "`{}` exited {}: {}",
-                        cmd.script,
-                        out.exit_code,
-                        out.stderr.trim()
-                    ))
+                    let err = ExecExitError::new(&cmd.script, &out);
+                    let is_missing = err.is_missing_client_or_kubeconfig(kubeconfig);
+                    // Do not let a missing client on a later anchor mask a
+                    // real API/auth failure already seen on an earlier one.
+                    if is_missing && last.as_ref().is_some_and(|e| !is_missing_report(e, kubeconfig))
+                    {
+                        continue;
+                    }
+                    last = Some(miette::Report::new(err));
                 }
                 Err(err) => last = Some(err),
             }
@@ -269,12 +332,7 @@ impl Runner for SessionKubectl<'_> {
     async fn run(&self, cmd: &Cmd) -> Result<ExecOutput> {
         let out = self.session.exec_cmd(cmd).await?;
         if !out.ok() {
-            return Err(miette::miette!(
-                "`{}` exited {}: {}",
-                cmd.script,
-                out.exit_code,
-                out.stderr.trim()
-            ));
+            return Err(miette::Report::new(ExecExitError::new(&cmd.script, &out)));
         }
         Ok(out)
     }
@@ -345,10 +403,11 @@ async fn delete_with(
 
 async fn get_with(runner: &dyn Runner, kubectl: &Kubectl, r: &ObjRef) -> Result<Option<Value>> {
     let cmd = Cmd::probe(kubectl.get_cmd(r));
-    let out = runner
-        .run(&cmd)
-        .await
-        .wrap_err_with(|| format!("get {} {}", r.kind, r.name))?;
+    let out = match runner.run(&cmd).await {
+        Ok(out) => out,
+        Err(err) if is_missing_report(&err, kubectl.kubeconfig()) => return Ok(None),
+        Err(err) => return Err(err).wrap_err_with(|| format!("get {} {}", r.kind, r.name)),
+    };
     let text = out.stdout.trim();
     if text.is_empty() {
         return Ok(None);
@@ -366,10 +425,11 @@ async fn list_with(
     selector: Option<&str>,
 ) -> Result<Vec<Value>> {
     let cmd = Cmd::probe(kubectl.list_cmd(gvk, ns, selector));
-    let out = runner
-        .run(&cmd)
-        .await
-        .wrap_err_with(|| format!("list {}", gvk.kind))?;
+    let out = match runner.run(&cmd).await {
+        Ok(out) => out,
+        Err(err) if is_missing_report(&err, kubectl.kubeconfig()) => return Ok(Vec::new()),
+        Err(err) => return Err(err).wrap_err_with(|| format!("list {}", gvk.kind)),
+    };
     let text = out.stdout.trim();
     if text.is_empty() {
         return Ok(Vec::new());
@@ -775,5 +835,111 @@ mod tests {
             "kubectl --kubeconfig /etc/kubernetes/admin.conf logs web-0 -n default \
              -c web --tail=10 --since=30s -f"
         );
+    }
+
+    #[tokio::test]
+    async fn missing_kubectl_or_kubeconfig_returns_none_for_get_and_empty_for_list() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let missing_bin = ScriptedSession::new(
+            "cp1",
+            vec![
+                fail(127, "sh: 1: kubectl: not found"),
+                fail(127, "sh: 1: kubectl: not found"),
+            ],
+            seen.clone(),
+        );
+        let api = SessionKubectl::new(missing_bin.as_ref(), Flavor::Kubeadm);
+        assert_eq!(
+            api.get_json(&ObjRef::new("v1", "Node", "w1"))
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(api
+            .list_json(&Gvk::core("v1", "Node"), None, None)
+            .await
+            .unwrap()
+            .is_empty());
+
+        let missing_kubeadm_cfg = ScriptedSession::new(
+            "cp1",
+            vec![fail(
+                1,
+                "error: stat /etc/kubernetes/admin.conf: no such file or directory",
+            )],
+            seen.clone(),
+        );
+        let api = SessionKubectl::new(missing_kubeadm_cfg.as_ref(), Flavor::Kubeadm);
+        assert_eq!(
+            api.get_json(&ObjRef::new("v1", "Node", "w1"))
+                .await
+                .unwrap(),
+            None
+        );
+
+        let missing_k3s_cfg = ScriptedSession::new(
+            "cp1",
+            vec![fail(
+                1,
+                "error: stat /etc/rancher/k3s/k3s.yaml: no such file or directory",
+            )],
+            seen,
+        );
+        let api = SessionKubectl::new(missing_k3s_cfg.as_ref(), Flavor::K3s);
+        assert_eq!(
+            api.get_json(&ObjRef::new("v1", "Node", "w1"))
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn real_kubectl_errors_still_propagate() {
+        for (code, stderr) in [
+            (
+                1,
+                "Error from server (Forbidden): nodes \"w1\" is forbidden",
+            ),
+            (
+                1,
+                "Unable to connect to the server: dial tcp 10.2.30.43:6443: connection refused",
+            ),
+            (
+                1,
+                "error: stat /etc/kubernetes/admin.conf: permission denied",
+            ),
+        ] {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let s = ScriptedSession::new("cp1", vec![fail(code, stderr)], seen);
+            let api = SessionKubectl::new(s.as_ref(), Flavor::Kubeadm);
+            let err = api
+                .get_json(&ObjRef::new("v1", "Node", "w1"))
+                .await
+                .expect_err(stderr);
+            assert!(
+                err.chain().any(|cause| cause.to_string().contains(stderr)),
+                "{err:?}"
+            );
+        }
+
+        // Real error on anchor 1 must not be masked by missing kubectl on anchor 2.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let cp1 = ScriptedSession::new(
+            "cp1",
+            vec![fail(
+                1,
+                "Error from server (Unauthorized): invalid bearer token",
+            )],
+            seen.clone(),
+        );
+        let cp2 =
+            ScriptedSession::new("cp2", vec![fail(127, "sh: 1: kubectl: not found")], seen);
+        let api = KubectlApi::new(vec![cp1, cp2], Flavor::Kubeadm);
+        let err = api
+            .get_json(&ObjRef::new("v1", "Node", "w1"))
+            .await
+            .expect_err("real error must propagate");
+        assert!(format!("{err:?}").contains("Unauthorized"), "{err:?}");
     }
 }

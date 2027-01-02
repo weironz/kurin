@@ -12,6 +12,7 @@
 | [Wave 1 契约](wave1-contracts.md) | 第一批并行开发的接口契约 |
 | [Wave 2 契约](wave2-contracts.md) | 第二批并行开发的接口契约 |
 | [Tails 契约](tails-contracts.md) | 收尾任务的接口契约 |
+| [B200 实机问题与优化清单 (2027-01-02)](field-review-2027-01-02-b200-gpu-cluster.md) | AIS B200 集群实测 `v0.6.1` 发现的 5 项缺陷与优化及修复记录 |
 
 用户文档从 [文档索引](../README.md) 进入；架构设计见
 [architecture](../architecture/README.md)。

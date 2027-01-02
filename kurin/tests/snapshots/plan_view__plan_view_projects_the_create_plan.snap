@@ -83,13 +83,13 @@ expression: plan_view(&plan)
         {
           "key": "prepare/sysctl@master01",
           "node": "master01",
-          "describe": "modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
+          "describe": "modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
           "drift": null
         },
         {
           "key": "prepare/containerd-config@master01",
           "node": "master01",
-          "describe": "render + install /etc/containerd/config.toml",
+          "describe": "render + install /etc/containerd/config.toml and /etc/crictl.yaml",
           "drift": null
         },
         {
@@ -119,13 +119,13 @@ expression: plan_view(&plan)
         {
           "key": "prepare/sysctl@worker01",
           "node": "worker01",
-          "describe": "modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
+          "describe": "modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
           "drift": null
         },
         {
           "key": "prepare/containerd-config@worker01",
           "node": "worker01",
-          "describe": "render + install /etc/containerd/config.toml",
+          "describe": "render + install /etc/containerd/config.toml and /etc/crictl.yaml",
           "drift": null
         },
         {

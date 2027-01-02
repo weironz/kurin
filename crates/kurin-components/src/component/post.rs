@@ -278,6 +278,12 @@ labels = {{"node-role.kurin.io/pool" = "general"}}
                 "post/state-record@cp1"
             ]
         );
+        let labels_task = plan
+            .tasks
+            .iter()
+            .find(|t| t.task.id() == "post/labels@w1")
+            .expect("post/labels@w1 task");
+        assert_eq!(labels_task.task.node(), "cp1");
     }
 
     #[test]

@@ -120,7 +120,7 @@ expression: plan_matrix(&plan)
           "id": "prepare/kernel-deps@agent01"
         },
         {
-          "describe": "modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
+          "describe": "modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
           "id": "prepare/sysctl@agent01"
         },
         {
@@ -132,7 +132,7 @@ expression: plan_matrix(&plan)
           "id": "prepare/kernel-deps@server01"
         },
         {
-          "describe": "modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
+          "describe": "modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
           "id": "prepare/sysctl@server01"
         },
         {
@@ -144,7 +144,7 @@ expression: plan_matrix(&plan)
           "id": "prepare/kernel-deps@server02"
         },
         {
-          "describe": "modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
+          "describe": "modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
           "id": "prepare/sysctl@server02"
         },
         {
@@ -156,7 +156,7 @@ expression: plan_matrix(&plan)
           "id": "prepare/kernel-deps@server03"
         },
         {
-          "describe": "modprobe br_netfilter; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
+          "describe": "modprobe overlay br_netfilter nf_conntrack; persist net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables net.ipv4.ip_forward",
           "id": "prepare/sysctl@server03"
         },
         {

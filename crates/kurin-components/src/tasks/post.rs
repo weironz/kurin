@@ -209,17 +209,25 @@ fn marker_path(cluster: &str) -> Result<std::path::PathBuf> {
 
 /// Applies per-node labels declared in the config. kubeadm v1beta4 accepts
 /// `nodeRegistration.labels` but does not act on it (verified on 1.33), so
-/// labels are converged through the API explicitly.
+/// labels are converged through the API explicitly from a control-plane
+/// anchor (workers do not carry `/etc/kubernetes/admin.conf`).
 pub struct NodeLabels {
-    node_name: String,
+    anchor_node: String,
+    target_node: String,
     labels: std::collections::BTreeMap<String, String>,
     flavor: Flavor,
 }
 
 impl NodeLabels {
     pub fn new(cluster: &Cluster, target: &kurin_config::Node) -> Self {
+        let anchor_node = cluster
+            .control_plane()
+            .next()
+            .map(|n| n.name.clone())
+            .unwrap_or_else(|| target.name.clone());
         Self {
-            node_name: target.name.clone(),
+            anchor_node,
+            target_node: target.name.clone(),
             labels: target.labels.clone(),
             flavor: cluster.distribution.into(),
         }
@@ -229,13 +237,13 @@ impl NodeLabels {
 #[async_trait::async_trait]
 impl Task for NodeLabels {
     fn id(&self) -> String {
-        format!("post/labels@{}", self.node_name)
+        format!("post/labels@{}", self.target_node)
     }
     fn stage(&self) -> Stage {
         Stage::Post
     }
     fn node(&self) -> &str {
-        &self.node_name
+        &self.anchor_node
     }
     fn describe(&self) -> String {
         format!("converge {} node label(s)", self.labels.len())
@@ -246,11 +254,11 @@ impl Task for NodeLabels {
             return Ok(Drift::InSync);
         }
         let api = SessionKubectl::new(session, self.flavor);
-        let node = ObjRef::new("v1", "Node", &self.node_name);
+        let node = ObjRef::new("v1", "Node", &self.target_node);
         let Some(v) = api.get_json(&node).await? else {
             return Ok(Drift::Drifted(format!(
                 "cannot read node {}: not found",
-                self.node_name
+                self.target_node
             )));
         };
         let current = v
@@ -269,7 +277,7 @@ impl Task for NodeLabels {
         } else {
             Ok(Drift::Drifted(format!(
                 "labels differ on {}: {}",
-                self.node_name,
+                self.target_node,
                 missing.join(",")
             )))
         }
@@ -280,7 +288,7 @@ impl Task for NodeLabels {
             return Ok(Outcome::Verified);
         }
         let api = SessionKubectl::new(session, self.flavor);
-        let mut node = dynamic_object(&Gvk::core("v1", "Node"), &self.node_name, None);
+        let mut node = dynamic_object(&Gvk::core("v1", "Node"), &self.target_node, None);
         node.metadata.labels = Some(self.labels.clone());
         api.apply(
             &[node],
@@ -290,7 +298,7 @@ impl Task for NodeLabels {
             },
         )
         .await
-        .map_err(|err| miette::miette!("labeling {} failed: {err}", self.node_name))?;
+        .map_err(|err| miette::miette!("labeling {} failed: {err}", self.target_node))?;
         Ok(Outcome::Verified)
     }
 }
@@ -1404,5 +1412,95 @@ mod summary_tests {
             summary.check(session.as_ref()).await.unwrap(),
             Drift::Drifted(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod node_labels_tests {
+    use super::*;
+
+    fn cluster_with_labeled_worker() -> Cluster {
+        let toml = r#"version = "v1alpha2"
+name = "labels-test"
+
+[kubernetes]
+version = "1.37.4"
+
+[network.cni]
+kind = "calico"
+
+[ssh]
+user = "ubuntu"
+
+[ssh.auth]
+method = "password"
+password = "fake"
+
+[nodes.cp-1]
+address = "10.2.30.43"
+role = "control-plane"
+
+[nodes.b200-29]
+address = "10.2.10.29"
+role = "worker"
+labels = { "nvidia.com/gpu.product" = "NVIDIA-B200" }
+"#;
+        kurin_config::parse_str(std::path::Path::new("labels.toml"), toml).expect("cluster parses")
+    }
+
+    #[test]
+    fn worker_labels_task_routes_to_control_plane_anchor() {
+        let c = cluster_with_labeled_worker();
+        let worker = c.nodes.iter().find(|n| n.name == "b200-29").unwrap();
+        let task = NodeLabels::new(&c, worker);
+        assert_eq!(task.id(), "post/labels@b200-29");
+        assert_eq!(task.node(), "cp-1");
+        assert_eq!(task.target_node, "b200-29");
+    }
+
+    #[tokio::test]
+    async fn node_labels_check_treats_missing_kubectl_as_drifted_and_targets_worker() {
+        struct RecordingSession {
+            exit_code: i32,
+            stderr: &'static str,
+            commands: std::sync::Mutex<Vec<String>>,
+        }
+        #[async_trait::async_trait]
+        impl Session for RecordingSession {
+            async fn exec(&self, command: &str) -> Result<kurin_core::engine::ExecOutput> {
+                self.commands.lock().unwrap().push(command.to_string());
+                Ok(kurin_core::engine::ExecOutput {
+                    exit_code: self.exit_code,
+                    stdout: String::new(),
+                    stderr: self.stderr.to_string(),
+                })
+            }
+            async fn write_file(&self, _path: &str, _contents: &[u8]) -> Result<()> {
+                Ok(())
+            }
+            async fn file_sha256(&self, _path: &str) -> Result<Option<String>> {
+                Ok(None)
+            }
+            async fn service_active(&self, _name: &str) -> Result<bool> {
+                Ok(true)
+            }
+        }
+
+        let c = cluster_with_labeled_worker();
+        let worker = c.nodes.iter().find(|n| n.name == "b200-29").unwrap();
+        let task = NodeLabels::new(&c, worker);
+        let s = RecordingSession {
+            exit_code: 127,
+            stderr: "sh: 1: kubectl: not found",
+            commands: std::sync::Mutex::new(Vec::new()),
+        };
+        let drift = task.check(&s).await.expect("missing kubectl must not fail");
+        assert!(
+            matches!(drift, Drift::Drifted(ref msg) if msg.contains("b200-29")),
+            "{drift:?}"
+        );
+        let cmds = s.commands.lock().unwrap();
+        assert_eq!(cmds.len(), 1);
+        assert!(cmds[0].contains("get nodes b200-29"), "{}", cmds[0]);
     }
 }

@@ -11,3 +11,6 @@ discovery:
 nodeRegistration:
   name: {{ node_name }}
   criSocket: {{ cri_socket }}
+  kubeletExtraArgs:
+  - name: node-ip
+    value: {{ node_ip }}

@@ -191,6 +191,7 @@ impl KubeadmInit {
                     kurin_config::RuntimeKind::Crio => crate::tasks::cri_o::CRIO_SOCKET,
                 },
                 advertise_address => advertise,
+                node_ip => advertise,
                 control_plane_endpoint => endpoint,
                 // Harbor registries keep reshaped names (project/repo);
                 // kubeadm's imageRepository covers the control-plane pulls.
@@ -640,7 +641,9 @@ mod tests {
 
     #[test]
     fn kubeadm_init_renders_network_and_endpoints() {
-        let c = cluster(Some("192.168.10.100"));
+        let mut c = cluster(Some("192.168.10.100"));
+        c.nodes[0].address = "10.0.0.11".parse().unwrap();
+        c.nodes[0].internal_address = "192.168.10.11".parse().unwrap();
         let t = KubeadmInit::new(&c, &c.nodes[0], &crate::test_util::run());
         assert!(t.rendered.contains("podSubnet: 10.233.64.0/18"));
         assert!(t.rendered.contains("serviceSubnet: 10.233.0.0/18"));
@@ -648,6 +651,9 @@ mod tests {
             .rendered
             .contains("controlPlaneEndpoint: 192.168.10.100:6443"));
         assert!(t.rendered.contains("advertiseAddress: 192.168.10.11"));
+        assert!(t
+            .rendered
+            .contains("kubeletExtraArgs:\n  - name: node-ip\n    value: 192.168.10.11"));
     }
 
     /// WP-75: the default profile renders exactly what it did before the

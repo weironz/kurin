@@ -319,6 +319,20 @@ impl QuickArgs {
     /// Returns a diagnostic for a malformed IP list, `--node` spec,
     /// `--addon`, `--addon-set` or `--set` argument.
     pub fn patch(&self) -> Result<(ConfigPatch, Vec<String>)> {
+        self.patch_with_existing_auth(false)
+    }
+
+    /// Lower the arguments to a [`ConfigPatch`], preserving an existing
+    /// config file's `[ssh.auth]` when no SSH credential flag was passed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic for a malformed IP list, `--node` spec,
+    /// `--addon`, `--addon-set` or `--set` argument.
+    pub fn patch_with_existing_auth(
+        &self,
+        has_existing_auth: bool,
+    ) -> Result<(ConfigPatch, Vec<String>)> {
         let mut warnings = Vec::new();
         let mut patch = ConfigPatch::default();
         // clap cannot express "requires one of two arguments"; without a
@@ -419,7 +433,7 @@ impl QuickArgs {
             ssh.auth = Some(SshAuthPatch::Password(SecretRef::Env {
                 env: SSH_PASSWORD_ENV.to_string(),
             }));
-        } else {
+        } else if !has_existing_auth {
             // A config without any SSH credential cannot install anything,
             // and the documented `create config` example passes none. Point
             // at the same env reference `-p` uses instead of inventing a
@@ -674,7 +688,8 @@ pub fn build(
              with --dry-run or `create config`"
         ));
     }
-    let (patch, mut warnings) = args.patch()?;
+    let has_existing_auth = file.is_some_and(file_has_ssh_auth);
+    let (patch, mut warnings) = args.patch_with_existing_auth(has_existing_auth)?;
     if patch.node_name == NodeNameStrategy::Hostname && !need_secret {
         // `create config` (and `--dry-run`) never connects, so the
         // discovered hostnames are unavailable and the provisional names
@@ -734,6 +749,20 @@ pub fn build(
             None
         },
     })
+}
+
+/// True when `path` already defines `[ssh.auth]`.
+///
+/// Errors are ignored so `merge` reports the real diagnostic under
+/// [`SOURCE_NAME`].
+fn file_has_ssh_auth(path: &Path) -> bool {
+    let Ok(doc) = kurin_config::quick::base_document(Some(path)) else {
+        return false;
+    };
+    doc.get("ssh")
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|ssh| ssh.get("auth"))
+        .is_some()
 }
 
 /// Prompt for a secret without echoing it.

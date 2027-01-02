@@ -9,6 +9,13 @@
       "type": "boolean",
       "default": false,
       "description": "把 kurin-local-path 设为默认 StorageClass / make kurin-local-path the default StorageClass"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 2,
+      "pattern": "^/[^\\s\"\\\\]+$",
+      "default": "/opt/local-path-provisioner",
+      "description": "节点本地 PV 根目录（非空绝对路径） / node-local PV root directory (non-empty absolute path)"
     }
   }
 }

@@ -204,8 +204,8 @@ else emit swap fail "swap enabled (SwapTotal=${sw}kB): kubectl/kubelet misbehave
     );
     // -- kernel modules (loaded OR available) -----------------------------
     s.push_str(
-        r#"for m in overlay br_netfilter; do
-  if grep -q "^$m " /proc/modules; then emit "module:$m" ok "loaded"
+        r#"for m in overlay br_netfilter nf_conntrack; do
+  if grep -q "^$m " /proc/modules || [ -d "/sys/module/$m" ]; then emit "module:$m" ok "loaded"
   elif modprobe -n -q "$m" 2>/dev/null; then emit "module:$m" ok "available (kurin loads it)"
   else emit "module:$m" fail "not available: modprobe -n $m fails"; fi
 done
@@ -468,6 +468,17 @@ role = "control-plane"
             "{s}"
         );
         assert!(s.contains("CAN_ROOT=1"), "{s}");
+    }
+
+    #[test]
+    fn kernel_modules_check_includes_nf_conntrack() {
+        let s = first_script(&cluster_ssh("user = \"root\""));
+        assert!(
+            s.contains("for m in overlay br_netfilter nf_conntrack; do"),
+            "{s}"
+        );
+        assert!(s.contains(r#"[ -d "/sys/module/$m" ]"#), "{s}");
+        assert!(s.contains("available (kurin loads it)"), "{s}");
     }
 
     #[test]
