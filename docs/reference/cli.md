@@ -26,7 +26,8 @@ kurin
 │   └── config
 ├── config
 │   ├── migrate
-│   └── schema
+│   ├── schema
+│   └── sync
 ├── precheck
 ├── status
 ├── upgrade
@@ -83,6 +84,7 @@ kurin create cluster -f cluster.toml --resume
 | `--package <URI>` | 包 URI，可重复；`/os/` 路径归入 `packages.os` |
 | `--set <PATH=VALUE>` | 覆盖任意配置字段，最后应用，可重复 |
 | `--save <PATH>` / `--no-save` / `--force-save` | 快速创建时保存等价配置（默认 `./<name>.kurin.toml`） |
+| `--no-state-record` | 不向集群写入 `kube-system/ConfigMap kurin-state` |
 | `--yes` | 跳过摘要后的交互确认 |
 
 快速创建参数（`create cluster` 与 `create config` 共用）：
@@ -125,10 +127,13 @@ kurin create config --name demo --control-plane 192.168.10.11
 ```bash
 kurin config migrate -f old.toml [-o new.toml]
 kurin config schema [--version v1alpha1|v1alpha2]
+kurin config sync -f cluster.toml [--kubeconfig FILE] [--dry-run]
 ```
 
 `migrate` 用 `toml_edit` 保留注释/空行/键顺序，并在写盘前验证迁移结果与
-原始 `ClusterSpec` 等价。
+原始 `ClusterSpec` 等价。`sync` 从运行中的集群读取实时 Kubernetes 版本与节点
+列表（优先 `--kubeconfig`，零 SSH），用 `toml_edit` 保留注释、SSH 凭据、Addon、
+Registry 与 `lb`/`registry` 节点后对齐配置；`--dry-run` 只打印差异不改写文件。
 
 ## precheck
 
@@ -142,10 +147,12 @@ kurin precheck -f cluster.toml
 
 ```bash
 kurin status -f cluster.toml [--json]
+kurin status --kubeconfig viewer.kubeconfig [-f cluster.toml] [--json]
 ```
 
 节点、Pod、etcd、证书健康；首个控制面不可达时依次尝试其余控制面。
-退出码非 0 表示有异常。表格列：`NODE / ROLE / INTERNAL-IP / STATUS /
+传入 `--kubeconfig` 时直连 Kubernetes API（零 SSH，跳过节点证书与续期定时器检查）；
+同时传 `-f` 时会在发现版本漂移时打印 `[drift]` 提示。退出码非 0 表示有异常。表格列：`NODE / ROLE / INTERNAL-IP / STATUS /
 RUNTIME / KERNEL`，下方汇总 etcd、版本、证书与 overall。
 
 ## upgrade
@@ -162,6 +169,7 @@ kurin upgrade -f cluster.toml --with-kubernetes v1.38.0 --dry-run
 | `--batch <N>` | worker 批次大小，默认 1；控制面始终逐个 |
 | `--offline <DIR|URI>` | 离线 bundle/包 |
 | `--force-drain-failure` | drain 失败仍继续（不安全） |
+| `--no-state-record` | 不向集群写入 `kube-system/ConfigMap kurin-state` |
 
 ## certs
 
@@ -197,6 +205,7 @@ kurin add nodes -f cluster.toml --worker 192.168.10.22-23
 | `--control-plane` / `--worker` / `--node` | 追加节点后再 join |
 | `--no-save` | 只在内存合并，不改写配置 |
 | `--offline <DIR|URI>` | 离线来源 |
+| `--no-state-record` | 不向集群写入 `kube-system/ConfigMap kurin-state` |
 
 ## delete
 
@@ -208,11 +217,11 @@ kurin delete cluster -f cluster.toml [--dry-run] [--check]
 ## addon
 
 ```bash
-kurin addon list   [-f cluster.toml]
+kurin addon list   [-f cluster.toml] [--kubeconfig FILE]
 kurin addon info   <NAME> [--schema]
-kurin addon install <NAME> -f cluster.toml [--version V] [--set k=v] [--values f.yaml] [--dry-run] [--no-save]
-kurin addon upgrade <NAME> -f cluster.toml [--version V] [--no-save]
-kurin addon remove  <NAME> -f cluster.toml [--keep-crds] [--no-save]
+kurin addon install <NAME> -f cluster.toml [--version V] [--set k=v] [--values f.yaml] [--dry-run] [--no-save] [--no-state-record]
+kurin addon upgrade <NAME> -f cluster.toml [--version V] [--no-save] [--no-state-record]
+kurin addon remove  <NAME> -f cluster.toml [--keep-crds] [--no-save] [--no-state-record]
 ```
 
 配置改写只在操作成功后发生；`--dry-run` 不连接节点、不改配置。
@@ -268,13 +277,19 @@ kurin logs [--cluster C] [--op ID|PREFIX] [--last] [--follow]
 ## import
 
 ```bash
+# 方式一：通过受限 kubeconfig 直连 Kubernetes API 重建 v1alpha2 配置（零 SSH，推荐）
+kurin import --kubeconfig viewer.kubeconfig [--name demo] [--no-state-record] [-o cluster.toml] [--json]
+
+# 方式二：通过 SSH 从 kube-system/kurin-state 重建配置
 kurin import --from-cluster --host <CP-IP> \
   (--key PATH | --password-env NAME) \
   [--user root] [--port 22] [--known-hosts tofu|strict|accept-new] \
   [-o FILE] [--json]
 ```
 
-从 `kube-system/kurin-state` 重建配置；`--json` 必须配 `-o`。
+`--kubeconfig` 模式直接探测实时节点、`/version`、`kubeadm-config` 与 CNI，
+默认生成 `[ssh.auth] method = "none"`（也可附带 `--key` 或 `--password-env`）；
+`--json` 必须配 `-o`。
 
 ## versions
 

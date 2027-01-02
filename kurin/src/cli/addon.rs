@@ -32,13 +32,16 @@ use crate::components::validate;
 // arguments
 // ---------------------------------------------------------------------------
 
-/// `kurin addon list [-f cluster.toml]`.
+/// `kurin addon list [-f cluster.toml] [--kubeconfig FILE]`.
 #[derive(Args, Debug, Clone)]
 pub struct ListArgs {
-    /// Config file (.toml); its `[addons]` sources and the cluster's
-    /// `kurin-state` inventory are listed alongside the catalog.
+    /// Config file (.toml); its `[addons]` sources and live inventory are
+    /// listed alongside the catalog.
     #[arg(short, long)]
     pub file: Option<PathBuf>,
+    /// Read live Helm addon inventory directly through a kubeconfig file (zero SSH).
+    #[arg(long, value_name = "FILE")]
+    pub kubeconfig: Option<PathBuf>,
 }
 
 /// `kurin addon info <name> [--schema]`.
@@ -77,6 +80,9 @@ pub struct InstallArgs {
     /// Do not rewrite the config file.
     #[arg(long)]
     pub no_save: bool,
+    /// Do not write `kube-system/ConfigMap kurin-state` in the cluster.
+    #[arg(long)]
+    pub no_state_record: bool,
 }
 
 /// `kurin addon upgrade <name> -f cluster.toml [--version V]`.
@@ -93,6 +99,9 @@ pub struct UpgradeArgs {
     /// Do not rewrite the config file.
     #[arg(long)]
     pub no_save: bool,
+    /// Do not write `kube-system/ConfigMap kurin-state` in the cluster.
+    #[arg(long)]
+    pub no_state_record: bool,
 }
 
 /// `kurin addon remove <name> -f cluster.toml [--keep-crds]`.
@@ -109,6 +118,9 @@ pub struct RemoveArgs {
     /// Do not rewrite the config file.
     #[arg(long)]
     pub no_save: bool,
+    /// Do not write `kube-system/ConfigMap kurin-state` in the cluster.
+    #[arg(long)]
+    pub no_state_record: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -264,23 +276,39 @@ pub fn rows(
 pub async fn list(args: &ListArgs) -> Result<()> {
     let cluster = load(args.file.as_deref())?;
     let catalog = catalog(cluster.as_ref())?;
-    let installed = match &cluster {
-        Some(spec) => match crate::ops::addon_inventory(spec).await {
+    let installed = if let Some(kc) = args.kubeconfig.as_deref() {
+        match crate::ops::addon_inventory_from_kubeconfig(kc).await {
             Ok(inventory) => inventory
                 .into_iter()
                 .map(|(name, record)| (name, record.version))
                 .collect(),
-            // `list` must stay useful before the cluster exists (or when
-            // the control plane is down): the catalog is still the answer.
             Err(err) => {
                 eprintln!(
-                    "warn: cannot read the cluster's kurin-state inventory ({err}); \
+                    "warn: cannot read live addon inventory via kubeconfig ({err}); \
                      showing the catalog only"
                 );
                 BTreeMap::new()
             }
-        },
-        None => BTreeMap::new(),
+        }
+    } else {
+        match &cluster {
+            Some(spec) => match crate::ops::addon_inventory(spec).await {
+                Ok(inventory) => inventory
+                    .into_iter()
+                    .map(|(name, record)| (name, record.version))
+                    .collect(),
+                // `list` must stay useful before the cluster exists (or when
+                // the control plane is down): the catalog is still the answer.
+                Err(err) => {
+                    eprintln!(
+                        "warn: cannot read the cluster's installed addon inventory ({err}); \
+                         showing the catalog only"
+                    );
+                    BTreeMap::new()
+                }
+            },
+            None => BTreeMap::new(),
+        }
     };
     print!(
         "{}",

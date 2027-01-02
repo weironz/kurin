@@ -1,10 +1,12 @@
 use dioxus::prelude::*;
 use kurin_api::{
-    AddNodeBody, AddNodesBody, ClusterDetail, DesiredNodeView, ObservedNodeView, OperationList,
-    OperationSubmitted, OperationView, ParseNodesBody, ParsedNodes, SubmitBody,
+    AddNodeBody, AddNodesBody, ClusterDetail, ClusterView, DesiredNodeView, ObservedNodeView,
+    OperationList, OperationSubmitted, OperationView, ParseNodesBody, ParsedNodes, SubmitBody,
+    SyncClusterResponse, UpdateKubeconfigBody,
 };
 use serde_json::{json, Value};
 
+use crate::components::ephemeral_ssh::{EphemeralSshDraft, EphemeralSshFields};
 use crate::components::primitives::{Alert, EmptyState, Modal, Skeleton, TabItem, Tabs, Tag};
 use crate::components::toml_editor::TomlEditor;
 use crate::i18n::{t, t_vars, use_locale};
@@ -273,6 +275,7 @@ fn OverviewTab(detail: ClusterDetail) -> Element {
 fn AddNodesModal(
     cluster: String,
     existing_names: Vec<String>,
+    has_ssh: bool,
     open: bool,
     on_close: EventHandler<()>,
 ) -> Element {
@@ -281,6 +284,7 @@ fn AddNodesModal(
 
     let mut input = use_signal(String::new);
     let mut rows = use_signal(Vec::<AddNodeBody>::new);
+    let ssh_draft = use_signal(EphemeralSshDraft::default);
     let mut error = use_signal(|| None::<String>);
     let mut parsing = use_signal(|| false);
     let mut submitting = use_signal(|| false);
@@ -330,6 +334,17 @@ fn AddNodesModal(
         if parsed_rows.is_empty() || *submitting.read() {
             return;
         }
+        let ssh = if !has_ssh {
+            match ssh_draft.read().to_body() {
+                Ok(body) => Some(body),
+                Err(key) => {
+                    error.set(Some(t(key)));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let target = cluster_for_submit.clone();
         submitting.set(true);
         error.set(None);
@@ -338,6 +353,7 @@ fn AddNodesModal(
             let body = serde_json::to_value(AddNodesBody {
                 nodes: parsed_rows,
                 offline: None,
+                ssh,
             })
             .unwrap_or_else(|_| json!({}));
             match api_fetch_json::<OperationSubmitted>(HttpMethod::Post, &path, &[], Some(&body))
@@ -408,6 +424,9 @@ fn AddNodesModal(
                         "{t(\"clusterDetail.nodes.addParse\")}"
                     }
                 }
+                if !has_ssh {
+                    EphemeralSshFields { draft: ssh_draft, disabled: is_submitting }
+                }
                 if let Some(msg) = err_msg {
                     div { "data-testid": "add-nodes-error",
                         Alert { kind: "error".to_string(), message: msg }
@@ -471,6 +490,7 @@ fn NodesTab(detail: ClusterDetail) -> Element {
             AddNodesModal {
                 cluster: detail.cluster.name.clone(),
                 existing_names,
+                has_ssh: detail.cluster.has_ssh,
                 open: *add_open.read(),
                 on_close: move |_| add_open.set(false),
             }
@@ -505,7 +525,16 @@ fn NodesTab(detail: ClusterDetail) -> Element {
                                         } else {
                                             "—".to_string()
                                         };
-                                        let addr = row.desired.as_ref().map(|d| d.address.clone()).unwrap_or_else(|| "—".to_string());
+                                        let addr = row
+                                            .desired
+                                            .as_ref()
+                                            .map(|d| d.address.clone())
+                                            .or_else(|| {
+                                                row.observed
+                                                    .as_ref()
+                                                    .and_then(|o| o.internal_ip.clone())
+                                            })
+                                            .unwrap_or_else(|| "—".to_string());
                                         let arch = row.observed.as_ref().and_then(|o| o.arch.clone()).unwrap_or_else(|| "—".to_string());
                                         let os_image = row.observed.as_ref().and_then(|o| o.os_image.clone()).unwrap_or_else(|| "—".to_string());
                                         let version = row.observed.as_ref().and_then(|o| o.version.clone()).unwrap_or_else(|| "—".to_string());
@@ -541,21 +570,282 @@ fn NodesTab(detail: ClusterDetail) -> Element {
 }
 
 #[component]
-fn ConfigTab(detail: ClusterDetail) -> Element {
+fn DriftBanner(detail: ClusterDetail, on_reload: EventHandler<()>) -> Element {
+    let _locale = use_locale();
+    let mut syncing = use_signal(|| false);
+    let mut notice = use_signal(|| None::<(String, String)>);
+    let cluster_name = detail.cluster.name.clone();
+    let busy = detail.cluster.active_operation.is_some();
+
+    let Some(drift) = detail.cluster.drift.as_ref().filter(|d| d.has_drift) else {
+        return rsx! {};
+    };
+
+    let mut lines = Vec::new();
+    if let Some(vd) = &drift.version_drift {
+        lines.push(t_vars(
+            "clusterDetail.drift.version",
+            &[("configured", &vd.configured), ("observed", &vd.observed)],
+        ));
+    }
+    if !drift.unmanaged_nodes.is_empty() {
+        lines.push(t_vars(
+            "clusterDetail.drift.unmanaged",
+            &[("nodes", &drift.unmanaged_nodes.join(", "))],
+        ));
+    }
+    if !drift.missing_nodes.is_empty() {
+        lines.push(t_vars(
+            "clusterDetail.drift.missing",
+            &[("nodes", &drift.missing_nodes.join(", "))],
+        ));
+    }
+
+    let on_sync = move |_| {
+        if *syncing.read() || busy {
+            return;
+        }
+        let target = cluster_name.clone();
+        syncing.set(true);
+        notice.set(None);
+        spawn(async move {
+            let path = format!("/clusters/{}/sync", percent_encode(&target));
+            match api_fetch_json::<SyncClusterResponse>(HttpMethod::Post, &path, &[], None).await {
+                Ok(resp) => {
+                    let msg = if resp.changed {
+                        t_vars(
+                            "clusterDetail.drift.synced",
+                            &[("rev", &resp.rev.to_string())],
+                        )
+                    } else {
+                        t("clusterDetail.drift.unchanged")
+                    };
+                    notice.set(Some(("success".to_string(), msg)));
+                    on_reload.call(());
+                }
+                Err(err) => {
+                    notice.set(Some((
+                        "error".to_string(),
+                        t_vars(
+                            "clusterDetail.drift.syncFailed",
+                            &[("message", &err.message)],
+                        ),
+                    )));
+                }
+            }
+            syncing.set(false);
+        });
+    };
+
+    let is_syncing = *syncing.read();
+    let notice_val = notice.read().clone();
+
+    rsx! {
+        div { class: "flex-col gap-sm", "data-testid": "cluster-drift-banner",
+            div { class: "alert alert-warning", role: "alert",
+                div { class: "alert-body",
+                    div { class: "flex items-center justify-between gap-sm flex-wrap",
+                        div { class: "flex-col gap-xs",
+                            div { class: "alert-message", "{t(\"clusterDetail.drift.title\")}" }
+                            ul { style: "margin: 4px 0 0; padding-left: 18px;",
+                                for (idx, line) in lines.iter().enumerate() {
+                                    li { key: "{idx}", "{line}" }
+                                }
+                            }
+                        }
+                        button {
+                            class: "btn btn-primary btn-sm",
+                            r#type: "button",
+                            disabled: is_syncing || busy,
+                            "data-testid": "cluster-drift-sync",
+                            onclick: on_sync,
+                            if is_syncing {
+                                "{t(\"clusterDetail.drift.syncing\")}"
+                            } else {
+                                "{t(\"clusterDetail.drift.sync\")}"
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((kind, msg)) = notice_val {
+                Alert { kind, message: msg }
+            }
+        }
+    }
+}
+
+#[component]
+fn KubeconfigModal(
+    cluster: String,
+    has_kubeconfig: bool,
+    open: bool,
+    on_close: EventHandler<()>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let _locale = use_locale();
+    let mut yaml = use_signal(String::new);
+    let mut saving = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+
+    let cluster_save = cluster.clone();
+    let cluster_clear = cluster;
+
+    let on_save = move |_| {
+        if *saving.read() {
+            return;
+        }
+        let content = yaml.read().trim().to_string();
+        if content.is_empty() {
+            error.set(Some(t("clusters.adopt.errorEmpty")));
+            return;
+        }
+        let target = cluster_save.clone();
+        saving.set(true);
+        error.set(None);
+        spawn(async move {
+            let path = format!("/clusters/{}/kubeconfig", percent_encode(&target));
+            let body = serde_json::to_value(UpdateKubeconfigBody {
+                kubeconfig: Some(content),
+            })
+            .unwrap_or_default();
+            match api_fetch_json::<ClusterView>(HttpMethod::Put, &path, &[], Some(&body)).await {
+                Ok(_) => {
+                    yaml.set(String::new());
+                    on_saved.call(());
+                    on_close.call(());
+                }
+                Err(err) => {
+                    error.set(Some(err.message));
+                }
+            }
+            saving.set(false);
+        });
+    };
+
+    let on_clear = move |_| {
+        if *saving.read() {
+            return;
+        }
+        let target = cluster_clear.clone();
+        saving.set(true);
+        error.set(None);
+        spawn(async move {
+            let path = format!("/clusters/{}/kubeconfig", percent_encode(&target));
+            let body =
+                serde_json::to_value(UpdateKubeconfigBody { kubeconfig: None }).unwrap_or_default();
+            match api_fetch_json::<ClusterView>(HttpMethod::Put, &path, &[], Some(&body)).await {
+                Ok(_) => {
+                    yaml.set(String::new());
+                    on_saved.call(());
+                    on_close.call(());
+                }
+                Err(err) => {
+                    error.set(Some(err.message));
+                }
+            }
+            saving.set(false);
+        });
+    };
+
+    let is_saving = *saving.read();
+    let err_msg = error.read().clone();
+
+    rsx! {
+        Modal {
+            open,
+            large: true,
+            title: t("clusterDetail.config.kubeconfigTitle"),
+            on_close,
+            footer: Some(rsx! {
+                if has_kubeconfig {
+                    button {
+                        class: "btn btn-danger-outline",
+                        r#type: "button",
+                        disabled: is_saving,
+                        onclick: on_clear,
+                        "{t(\"clusterDetail.config.kubeconfigClear\")}"
+                    }
+                }
+                button {
+                    class: "btn",
+                    r#type: "button",
+                    disabled: is_saving,
+                    onclick: move |_| on_close.call(()),
+                    "{t(\"common.cancel\")}"
+                }
+                button {
+                    class: "btn btn-primary",
+                    r#type: "button",
+                    disabled: is_saving,
+                    onclick: on_save,
+                    "{t(\"clusterDetail.config.kubeconfigSave\")}"
+                }
+            }),
+            div { class: "flex-col gap-sm", "data-testid": "kubeconfig-modal",
+                p { class: "text-secondary", style: "margin: 0;",
+                    "{t(\"clusterDetail.config.kubeconfigDesc\")}"
+                }
+                textarea {
+                    class: "textarea",
+                    rows: "9",
+                    disabled: is_saving,
+                    placeholder: "{t(\"clusters.adopt.kubeconfigPlaceholder\")}",
+                    value: "{yaml.read()}",
+                    oninput: move |ev| yaml.set(ev.value()),
+                }
+                if let Some(msg) = err_msg {
+                    Alert { kind: "error".to_string(), message: msg }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ConfigTab(detail: ClusterDetail, on_reload: EventHandler<()>) -> Element {
     let _locale = use_locale();
     let mut advanced = use_signal(|| false);
+    let mut kc_open = use_signal(|| false);
     let summary = detail.config_summary.clone();
     let ha_text = if summary.ha_mode == "none" {
         t("cluster.ha.none")
     } else {
         summary.ha_mode.clone()
     };
+    let mode_key = match detail.cluster.access_mode.as_str() {
+        "kubeconfig" => "clusters.accessMode.kubeconfig",
+        "hybrid" => "clusters.accessMode.hybrid",
+        "ssh" => "clusters.accessMode.ssh",
+        _ => "clusters.accessMode.none",
+    };
 
     rsx! {
         div { class: "flex-col gap-md",
             div { class: "card card-sm",
-                div { class: "card-header", "{t(\"clusterDetail.config.summaryTitle\")}" }
+                div { class: "card-header",
+                    span { "{t(\"clusterDetail.config.summaryTitle\")}" }
+                    button {
+                        class: "btn btn-sm",
+                        r#type: "button",
+                        "data-testid": "cluster-kubeconfig-manage",
+                        onclick: move |_| kc_open.set(true),
+                        "{t(\"clusterDetail.config.kubeconfigManage\")}"
+                    }
+                }
                 div { class: "descriptions descriptions-cols-3",
+                    div { class: "descriptions-item",
+                        div { class: "descriptions-label", "{t(\"clusterDetail.config.accessMode\")}" }
+                        div { class: "descriptions-value",
+                            Tag { "{t(mode_key)}" }
+                        }
+                    }
+                    div { class: "descriptions-item",
+                        div { class: "descriptions-label", "{t(\"clusterDetail.config.kubeconfigServer\")}" }
+                        div { class: "descriptions-value",
+                            {detail.cluster.kubeconfig_server.clone().unwrap_or_else(|| "—".to_string())}
+                        }
+                    }
                     div { class: "descriptions-item",
                         div { class: "descriptions-label", "{t(\"clusterDetail.config.revision\")}" }
                         div { class: "descriptions-value", "#{detail.cluster.current_rev}" }
@@ -616,6 +906,14 @@ fn ConfigTab(detail: ClusterDetail) -> Element {
                     div { class: "card-body text-secondary", "{t(\"clusterDetail.config.advancedHint\")}" }
                 }
             }
+
+            KubeconfigModal {
+                cluster: detail.cluster.name.clone(),
+                has_kubeconfig: detail.cluster.has_kubeconfig,
+                open: *kc_open.read(),
+                on_close: move |_| kc_open.set(false),
+                on_saved: on_reload,
+            }
         }
     }
 }
@@ -625,10 +923,12 @@ fn CertificatesTab(detail: ClusterDetail) -> Element {
     let _locale = use_locale();
     let nav = use_navigator();
     let mut force = use_signal(|| false);
+    let ssh_draft = use_signal(EphemeralSshDraft::default);
     let mut submitting = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
     let busy = detail.cluster.active_operation.is_some();
+    let has_ssh = detail.cluster.has_ssh;
     let snap = detail.snapshot.clone();
     let cluster_name = detail.cluster.name.clone();
 
@@ -636,6 +936,17 @@ fn CertificatesTab(detail: ClusterDetail) -> Element {
         if busy || *submitting.read() {
             return;
         }
+        let ssh = if !has_ssh {
+            match ssh_draft.read().to_body() {
+                Ok(body) => Some(body),
+                Err(key) => {
+                    error.set(Some(t(key)));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let target = cluster_name.clone();
         let force_val = *force.read();
         submitting.set(true);
@@ -646,6 +957,7 @@ fn CertificatesTab(detail: ClusterDetail) -> Element {
                 kind: "certs-renew".to_string(),
                 params: json!({ "force": force_val }),
                 confirm: None,
+                ssh,
             })
             .unwrap_or_else(|_| json!({}));
             match api_fetch_json::<OperationView>(HttpMethod::Post, &path, &[], Some(&body)).await {
@@ -705,6 +1017,9 @@ fn CertificatesTab(detail: ClusterDetail) -> Element {
                         span { "{t(\"certs.force\")}" }
                     }
                     span { class: "text-muted", style: "font-size: 12px;", "{t(\"certs.forceExtra\")}" }
+                    if !has_ssh {
+                        EphemeralSshFields { draft: ssh_draft, disabled: busy || is_submitting }
+                    }
                     div {
                         button {
                             class: "btn btn-danger",
@@ -717,6 +1032,9 @@ fn CertificatesTab(detail: ClusterDetail) -> Element {
                     }
                 }
 
+                if !has_ssh {
+                    EphemeralSshFields { draft: ssh_draft, disabled: is_submitting }
+                }
                 if let Some(msg) = err_msg {
                     div { "data-testid": "certs-error",
                         Alert {
@@ -885,6 +1203,11 @@ fn ClusterDetailInner(name: String) -> Element {
         .as_ref()
         .is_some_and(|d| d.cluster.active_operation.is_some());
 
+    let on_reload = EventHandler::new(move |_| {
+        let next = *reload_tick.read() + 1;
+        reload_tick.set(next);
+    });
+
     let tabs = vec![
         TabItem::new("overview", t("clusterDetail.tab.overview")),
         TabItem::new("nodes", t("clusterDetail.tab.nodes")),
@@ -977,6 +1300,7 @@ fn ClusterDetailInner(name: String) -> Element {
                 }
             } else if let Some(d) = current_detail {
                 div { class: "flex-col gap-md",
+                    DriftBanner { detail: d.clone(), on_reload }
                     if let Some(op_id) = d.cluster.active_operation.clone().filter(|s| !s.is_empty()) {
                         div { class: "alert alert-info", role: "alert",
                             div { class: "alert-body",
@@ -1000,7 +1324,7 @@ fn ClusterDetailInner(name: String) -> Element {
 
                         match tab_key.as_str() {
                             "nodes" => rsx! { NodesTab { detail: d.clone() } },
-                            "config" => rsx! { ConfigTab { detail: d.clone() } },
+                            "config" => rsx! { ConfigTab { detail: d.clone(), on_reload } },
                             "certificates" => rsx! { CertificatesTab { detail: d.clone() } },
                             "operations" => rsx! { OperationsTab { key: "{name}", name: name.clone() } },
                             "danger" => rsx! { ClusterDangerZone { detail: d.clone() } },
@@ -1010,7 +1334,12 @@ fn ClusterDetailInner(name: String) -> Element {
 
                     ClusterUpgradeDialog {
                         cluster: name.clone(),
-                        current_version: d.cluster.kubernetes_version.clone(),
+                        current_version: d
+                            .cluster
+                            .observed_version
+                            .clone()
+                            .unwrap_or_else(|| d.cluster.kubernetes_version.clone()),
+                        has_ssh: d.cluster.has_ssh,
                         open: *upgrade_open.read(),
                         busy,
                         on_close: move |_| upgrade_open.set(false),
@@ -1048,6 +1377,7 @@ mod tests {
             ready,
             roles: "worker".to_string(),
             version: Some("v1.33.0".to_string()),
+            internal_ip: None,
             os_image: None,
             arch: Some("amd64".to_string()),
             cpu_cores: None,

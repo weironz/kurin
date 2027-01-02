@@ -653,6 +653,20 @@
             "key-path"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Kubeconfig-only / API-managed cluster with no persistent SSH credentials.",
+          "properties": {
+            "method": {
+              "const": "none",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -829,6 +843,10 @@
         "port": null,
         "user": null
       }
+    },
+    "state-record": {
+      "description": "Whether kurin writes `kube-system/ConfigMap kurin-state` after mutating\noperations (default `true`; set to `false` to avoid writing custom metadata\ninto `kube-system`).",
+      "type": "boolean"
     },
     "version": {
       "description": "Schema version; must equal [`CONFIG_VERSION`].",

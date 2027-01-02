@@ -71,9 +71,9 @@ fn migrates_an_empty_database_to_the_latest_schema() {
         })
         .expect("user_version");
     assert_eq!(
-        version, 4,
+        version, 5,
         "v1 + v1.1 log columns + the read-only index exemption + WP-54 \
-         (operations.result, snapshots.addons, packages)"
+         (operations.result, snapshots.addons, packages) + v1.4 clusters.kubeconfig"
     );
 
     let journal: String = store
@@ -139,7 +139,7 @@ fn migrates_an_empty_database_to_the_latest_schema() {
                 .map_err(StoreError::from)
         })
         .expect("user_version after reopen");
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
 }
 
 #[test]
@@ -376,4 +376,59 @@ fn reads_are_not_blocked_by_an_open_write_transaction() {
         })
         .expect("count after commit");
     assert_eq!(count, 2);
+}
+
+#[test]
+fn stores_and_clears_cluster_kubeconfig() {
+    let (_dir, store) = open();
+    store
+        .import_cluster("kc-demo", CONFIG, Some("seed".into()))
+        .expect("import");
+    assert_eq!(store.get_kubeconfig("kc-demo").expect("get none"), None);
+    let kc = r#"apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://10.0.0.10:6443
+    insecure-skip-tls-verify: true
+  name: prod
+contexts:
+- context:
+    cluster: prod
+    user: reader
+  name: reader@prod
+current-context: reader@prod
+users:
+- name: reader
+  user:
+    token: fake-token
+"#;
+    store
+        .set_kubeconfig("kc-demo", Some(kc))
+        .expect("set kubeconfig");
+    let rec = store
+        .get_cluster("kc-demo")
+        .expect("get cluster")
+        .expect("exists");
+    assert!(rec.has_kubeconfig);
+    assert_eq!(
+        rec.kubeconfig_server.as_deref(),
+        Some("https://10.0.0.10:6443")
+    );
+    assert_eq!(
+        store
+            .get_kubeconfig("kc-demo")
+            .expect("get saved")
+            .as_deref(),
+        Some(kc.trim())
+    );
+    store
+        .set_kubeconfig("kc-demo", None)
+        .expect("clear kubeconfig");
+    let rec2 = store
+        .get_cluster("kc-demo")
+        .expect("get cluster")
+        .expect("exists");
+    assert!(!rec2.has_kubeconfig);
+    assert_eq!(rec2.kubeconfig_server, None);
 }

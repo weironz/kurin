@@ -188,6 +188,7 @@ pub(crate) async fn submit(
         params: body.params,
         actor: actor(&headers, peer),
         retry_of: None,
+        ephemeral_ssh: body.ssh,
     })?;
     Ok((StatusCode::ACCEPTED, Json(operation_view(record, None))).into_response())
 }

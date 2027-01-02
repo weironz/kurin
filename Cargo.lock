@@ -4486,6 +4486,7 @@ dependencies = [
  "kurin-components",
  "kurin-config",
  "kurin-core",
+ "kurin-kube",
  "kurin-ops",
  "kurin-ssh",
  "miette",

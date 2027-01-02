@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use super::StoreError;
 
 /// Schema version this build creates and expects.
-pub const LATEST_VERSION: i32 = 4;
+pub const LATEST_VERSION: i32 = 5;
 
 /// The v1 table set, exactly as UI §6.7 lists it.
 const V1: &str = r#"
@@ -111,8 +111,14 @@ CREATE TABLE packages (
 );
 "#;
 
+/// v1.4: optional stored kubeconfig YAML for minimal-privilege API-only
+/// cluster adoption and monitoring (zero persistent SSH credentials).
+const V5: &str = r#"
+ALTER TABLE clusters ADD COLUMN kubeconfig TEXT;
+"#;
+
 /// Ordered migrations. Keep append-only: a shipped version is never edited.
-const MIGRATIONS: &[(i32, &str)] = &[(1, V1), (2, V2), (3, V3), (4, V4)];
+const MIGRATIONS: &[(i32, &str)] = &[(1, V1), (2, V2), (3, V3), (4, V4), (5, V5)];
 
 /// Bring `conn` from any older schema up to [`LATEST_VERSION`].
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {

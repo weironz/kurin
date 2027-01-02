@@ -565,15 +565,17 @@ pub fn build_addon_plan_with(
     } else {
         AddonEngine.plan(&mut b)?;
     }
-    let post = b.phase("post");
-    b.add(
-        post,
-        Arc::new(crate::tasks::post::StateRecord::new(
-            cluster,
-            run.op_id.clone(),
-            op.as_str(),
-        )),
-    );
+    if cluster.state_record {
+        let post = b.phase("post");
+        b.add(
+            post,
+            Arc::new(crate::tasks::post::StateRecord::new(
+                cluster,
+                run.op_id.clone(),
+                op.as_str(),
+            )),
+        );
+    }
     Ok(b.finish())
 }
 
@@ -689,6 +691,9 @@ async fn update_addon_record(
     name: &str,
     update: RecordUpdate,
 ) -> Result<()> {
+    if !cluster.state_record {
+        return Ok(());
+    }
     let previous = match read_state(api).await {
         Ok(previous) => previous,
         Err(err) => {

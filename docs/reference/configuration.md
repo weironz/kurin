@@ -162,6 +162,8 @@ v1alpha2 示例（`kurin create config` 的输出）：
 ```toml
 version = "v1alpha2"
 name = "prod"
+# 可选：设为 false 可禁止向 kube-system 写入 kurin-state ConfigMap（默认 true）
+# state-record = false
 
 [kubernetes]
 version = "1.38.0"
@@ -312,7 +314,7 @@ become-password = "…"            # sudo 需要密码时使用（经加密通�
 known-hosts = "tofu"             # 主机密钥策略："tofu"（默认）| "strict" | "accept-new"
 
 [ssh.auth]                       # 集群默认鉴权；节点级可覆盖
-method = "private_key"           # "private_key" | "password"
+method = "private_key"           # "private_key" | "password" | "none"
 key-path = "/root/.ssh/id_ed25519"
 passphrase = "…"                 # 私钥口令（可选）
 
@@ -320,6 +322,10 @@ passphrase = "…"                 # 私钥口令（可选）
 # [ssh.auth]
 # method = "password"
 # password = "…"
+
+# 仅通过 kubeconfig 纳管（不保存常驻 SSH 凭据）：
+# [ssh.auth]
+# method = "none"
 
 # ── ha（高可用控制面入口） ─────────────────────────────────────
 [ha]

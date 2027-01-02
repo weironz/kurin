@@ -38,6 +38,31 @@ use crate::store::{
     StoreError,
 };
 
+/// Register all secret strings carried by an ephemeral SSH payload so they
+/// can never appear in logs, events, or error messages.
+fn register_ephemeral_ssh_secrets(
+    redactor: &kurin_core::events::Redactor,
+    ssh: &kurin_api::EphemeralSshBody,
+) {
+    if let Some(pw) = ssh.password.as_deref().filter(|s| !s.is_empty()) {
+        redactor.register(pw.to_string());
+    }
+    if let Some(pass) = ssh.passphrase.as_deref().filter(|s| !s.is_empty()) {
+        redactor.register(pass.to_string());
+    }
+    if let Some(become_pw) = ssh.become_password.as_deref().filter(|s| !s.is_empty()) {
+        redactor.register(become_pw.to_string());
+    }
+    if let Some(key) = ssh.private_key.as_deref() {
+        for line in key.lines() {
+            let trimmed = line.trim();
+            if trimmed.len() >= 12 {
+                redactor.register(trimmed.to_string());
+            }
+        }
+    }
+}
+
 /// Default SSE subscriber channel bound (UI §6.8).
 pub const DEFAULT_SSE_CAPACITY: usize = 1024;
 
@@ -49,6 +74,8 @@ pub struct SubmitRequest {
     pub params: Value,
     pub actor: String,
     pub retry_of: Option<String>,
+    /// One-shot SSH credentials kept strictly in memory (never written to SQLite).
+    pub ephemeral_ssh: Option<kurin_api::EphemeralSshBody>,
 }
 
 /// Cloneable handle to the runner.
@@ -171,6 +198,9 @@ impl OpRunner {
             log_path.clone(),
         ));
         let bus = Arc::new(EventBus::new(&op_id));
+        if let Some(ssh) = request.ephemeral_ssh.as_ref() {
+            register_ephemeral_ssh_secrets(bus.redactor(), ssh);
+        }
         bus.add_sink(sink.clone());
         let finish = FinishWatcher::new();
         bus.add_sink(Arc::clone(&finish) as Arc<dyn kurin_core::events::EventSink>);
@@ -196,9 +226,10 @@ impl OpRunner {
 
         let runner = self.clone();
         let task_op = record.clone();
+        let ephemeral_ssh = request.ephemeral_ssh;
         tokio::spawn(async move {
             runner
-                .execute_task(task_op, bus, cancel, sink, finish, lock)
+                .execute_task(task_op, bus, cancel, sink, finish, lock, ephemeral_ssh)
                 .await;
         });
         Ok(record)
@@ -266,6 +297,7 @@ impl OpRunner {
             params,
             actor,
             retry_of: Some(id.to_string()),
+            ephemeral_ssh: None,
         })
     }
 
@@ -412,6 +444,7 @@ impl OpRunner {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_task(
         self,
         operation: OperationRecord,
@@ -420,6 +453,7 @@ impl OpRunner {
         sink: Arc<EventStoreSink>,
         finish: Arc<FinishWatcher>,
         lock: Option<kurin_core::lock::ClusterLockGuard>,
+        ephemeral_ssh: Option<kurin_api::EphemeralSshBody>,
     ) {
         let permit = tokio::select! {
             biased;
@@ -469,6 +503,7 @@ impl OpRunner {
             bus: Arc::clone(&bus),
             cancel: cancel.clone(),
             lock,
+            ephemeral_ssh,
         };
         let execution = self.inner.backend.execute(context).await;
 

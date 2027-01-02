@@ -15,9 +15,10 @@ pub use addons::{
     AddonOpBody, CatalogAddon, CatalogResponse, ClusterAddonsView, PlanQuery, PlanSubmitted,
 };
 pub use clusters::{
-    AddNodeBody, AddNodesBody, ArchiveResponse, ClusterDetail, ClusterList, ClusterView,
-    ConfigSummaryView, ConfigView, CreateCluster, DesiredNodeView, Imported, ObservedNodeView,
-    RefreshResponse, RevisionSummary, SaveConfig, Saved, SnapshotView,
+    AddNodeBody, AddNodesBody, ArchiveResponse, ClusterDetail, ClusterDriftView, ClusterList,
+    ClusterView, ConfigSummaryView, ConfigView, CreateCluster, DesiredNodeView, EphemeralSshBody,
+    ImportKubeconfigBody, Imported, ObservedNodeView, RefreshResponse, RevisionSummary, SaveConfig,
+    Saved, SnapshotView, SyncClusterResponse, UpdateKubeconfigBody, VersionDriftView,
 };
 pub use error::{
     Diagnostic, ErrorEnvelope, Label, CODE_CONFLICT, CODE_FORBIDDEN_HOST, CODE_INTERNAL,
@@ -195,6 +196,12 @@ mod tests {
                 updated_at: "t2".into(),
                 distribution: "k3s".into(),
                 kubernetes_version: "v1.33.1".into(),
+                observed_version: None,
+                has_kubeconfig: false,
+                has_ssh: true,
+                access_mode: "ssh".into(),
+                kubeconfig_server: None,
+                drift: None,
                 nodes_ready: Some(1),
                 nodes_total: Some(1),
                 health: "healthy".into(),
@@ -222,6 +229,7 @@ mod tests {
                 ready: true,
                 roles: "control-plane".into(),
                 version: None,
+                internal_ip: None,
                 os_image: None,
                 arch: Some("amd64".into()),
                 cpu_cores: Some(4),

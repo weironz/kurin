@@ -119,6 +119,34 @@ impl TunnelApi {
         }
     }
 
+    /// Connect directly to the apiserver described by a kubeconfig YAML
+    /// document (no SSH tunnel required).
+    pub async fn from_kubeconfig_yaml(yaml: &str) -> Result<Self> {
+        install_crypto_provider();
+        let kubeconfig = Kubeconfig::from_yaml(yaml)
+            .into_diagnostic()
+            .wrap_err("parse kubeconfig YAML")?;
+        if kubeconfig.clusters.is_empty() {
+            return Err(miette::miette!(
+                "kubeconfig has no clusters; cannot build an API client"
+            ));
+        }
+        let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
+            .await
+            .into_diagnostic()
+            .wrap_err("build kube config from kubeconfig")?;
+        let base_url = config.cluster_url.clone();
+        let client = Client::try_from(config)
+            .into_diagnostic()
+            .wrap_err("build kube client from kubeconfig")?;
+        Ok(Self {
+            client,
+            base_url,
+            discovery: tokio::sync::Mutex::new(None),
+            _forward: None,
+        })
+    }
+
     /// Resolve a GVK through (cached) discovery.
     async fn resolve(&self, gvk: &Gvk) -> Result<(ApiResource, ApiCapabilities)> {
         let wanted = GroupVersionKind::gvk(&gvk.group, &gvk.version, &gvk.kind);

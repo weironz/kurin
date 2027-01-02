@@ -44,6 +44,7 @@ fn install_args(file: &Path) -> InstallArgs {
         values: None,
         dry_run: false,
         no_save: false,
+        no_state_record: false,
     }
 }
 
@@ -203,6 +204,7 @@ fn upgrade_pins_the_catalog_version() {
         file: file.clone(),
         version: None,
         no_save: false,
+        no_state_record: false,
     })
     .expect("upgrade plans");
     insta::assert_snapshot!("upgrade_document", normalize(&change.document));
@@ -221,6 +223,7 @@ fn upgrade_rejects_a_disabled_addon() {
         file,
         version: None,
         no_save: false,
+        no_state_record: false,
     })
     .expect_err("the fixture entry is disabled");
     assert!(format!("{err:?}").contains("is disabled"));
@@ -239,6 +242,7 @@ fn remove_disables_the_entry_and_scopes_the_operation() {
         file,
         keep_crds: false,
         no_save: false,
+        no_state_record: false,
     })
     .expect("remove plans");
     insta::assert_snapshot!("remove_document", normalize(&change.document));
@@ -264,6 +268,7 @@ fn remove_rejects_an_undeclared_addon() {
         file,
         keep_crds: false,
         no_save: false,
+        no_state_record: false,
     })
     .expect_err("not declared");
     assert!(format!("{err:?}").contains("is not declared"));

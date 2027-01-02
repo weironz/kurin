@@ -985,6 +985,7 @@ fn auth_label(auth: &SshAuth) -> &'static str {
         } => "password(file)",
         SshAuth::Password { .. } => "password",
         SshAuth::PrivateKey { .. } => "key",
+        SshAuth::None => "none",
     }
 }
 

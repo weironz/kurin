@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use kurin_core::executor::SessionPool;
-use kurin_kube::{connect, Gvk, ALL_NAMESPACES};
+use kurin_kube::{connect, ClusterApi, Gvk, ALL_NAMESPACES};
 
 /// One row of the node table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +28,14 @@ pub struct NodeStatus {
     pub internal_ip: String,
     pub container_runtime: String,
     pub kernel_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_cores: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
 }
 
 /// Aggregated probe result; `healthy` gates the CLI exit code.
@@ -112,6 +120,24 @@ fn parse_nodes(items: &[Value]) -> Vec<NodeStatus> {
             } else {
                 roles.join(",")
             };
+            let os_image = item
+                .pointer("/status/nodeInfo/osImage")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let arch = item
+                .pointer("/status/nodeInfo/architecture")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let cpu_cores = item
+                .pointer("/status/capacity/cpu")
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse::<u64>().ok());
+            let memory_mb = item
+                .pointer("/status/capacity/memory")
+                .and_then(Value::as_str)
+                .and_then(parse_k8s_memory_mb);
             NodeStatus {
                 name,
                 ready,
@@ -120,6 +146,10 @@ fn parse_nodes(items: &[Value]) -> Vec<NodeStatus> {
                 internal_ip,
                 container_runtime,
                 kernel_version,
+                os_image,
+                arch,
+                cpu_cores,
+                memory_mb,
             }
         })
         .collect()
@@ -197,6 +227,161 @@ impl Default for StatusOpts {
     }
 }
 
+fn is_forbidden_error(err: &miette::Report) -> bool {
+    let msg = format!("{err:#}").to_ascii_lowercase();
+    msg.contains("forbidden") || msg.contains("403")
+}
+
+fn parse_k8s_memory_mb(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    if let Some(v) = s.strip_suffix("Ki") {
+        return v.parse::<u64>().ok().map(|ki| ki / 1024);
+    }
+    if let Some(v) = s.strip_suffix("Mi") {
+        return v.parse::<u64>().ok();
+    }
+    if let Some(v) = s.strip_suffix("Gi") {
+        return v.parse::<u64>().ok().map(|gi| gi * 1024);
+    }
+    if let Some(v) = s.strip_suffix("Ti") {
+        return v.parse::<u64>().ok().map(|ti| ti * 1024 * 1024);
+    }
+    if let Some(v) = s.strip_suffix('K') {
+        return v.parse::<u64>().ok().map(|k| (k * 1000) / (1024 * 1024));
+    }
+    if let Some(v) = s.strip_suffix('M') {
+        return v
+            .parse::<u64>()
+            .ok()
+            .map(|m| (m * 1_000_000) / (1024 * 1024));
+    }
+    if let Some(v) = s.strip_suffix('G') {
+        return v
+            .parse::<u64>()
+            .ok()
+            .map(|g| (g * 1_000_000_000) / (1024 * 1024));
+    }
+    s.parse::<u64>().ok().map(|bytes| bytes / (1024 * 1024))
+}
+
+fn is_control_plane_role(roles: &str) -> bool {
+    roles
+        .split(',')
+        .any(|r| r == "control-plane" || r == "master")
+}
+
+/// Collect cluster status purely through a [`ClusterApi`] handle (zero SSH).
+///
+/// Degrades gracefully when optional read-only RBAC permissions are absent
+/// (`kurin-state`, `pods` list). Certificate expiry and systemd renewal timer
+/// live on host disks and remain `None` here; [`collect`] overlays them via SSH.
+pub async fn collect_with_api(
+    api: &dyn ClusterApi,
+    distribution: Option<Distribution>,
+    cp_count_hint: Option<usize>,
+) -> Result<StatusReport> {
+    let log = |msg: &str| eprintln!("{msg}");
+    // Expected vs observed version (ADR-09): `kurin-state` is optional and may
+    // return 404 or 403 under minimal RBAC.
+    let expected_version = match crate::tasks::post::read_state(api).await {
+        Ok(Some(record)) => record.kubernetes_version().map(|v| format!("v{v}")),
+        Ok(None) => None,
+        Err(err) => {
+            if !is_forbidden_error(&err) {
+                log(&format!("status: kurin-state record unreadable ({err})"));
+            }
+            None
+        }
+    };
+    let observed_version = api
+        .get_raw("/version")
+        .await
+        .ok()
+        .and_then(|body| parse_git_version(&body));
+
+    let nodes = parse_nodes(&api.list_json(&Gvk::core("v1", "Node"), None, None).await?);
+
+    let effective_dist = distribution.unwrap_or_else(|| {
+        if observed_version
+            .as_deref()
+            .is_some_and(|v| v.to_ascii_lowercase().contains("k3s"))
+            || nodes
+                .iter()
+                .any(|n| n.kubelet_version.to_ascii_lowercase().contains("k3s"))
+        {
+            Distribution::K3s
+        } else {
+            Distribution::K8s
+        }
+    });
+
+    let pods_not_running = match api
+        .list_json(&Gvk::core("v1", "Pod"), Some(ALL_NAMESPACES), None)
+        .await
+    {
+        Ok(pods) => parse_pods_not_running(&pods),
+        Err(err) if is_forbidden_error(&err) => {
+            log("status: pod listing forbidden by RBAC; skipping non-running pod check");
+            Vec::new()
+        }
+        Err(err) => return Err(err),
+    };
+
+    let observed_cp_count = nodes
+        .iter()
+        .filter(|n| is_control_plane_role(&n.roles))
+        .count();
+    let cp_count = cp_count_hint.unwrap_or_else(|| observed_cp_count.max(1));
+
+    let etcd_ok = if effective_dist == Distribution::K3s {
+        // k3s runs etcd as part of the server process, not in a pod: ask the
+        // apiserver directly (fall back to /readyz when /healthz/etcd is unavailable).
+        if api.get_raw("/healthz/etcd").await.is_ok() {
+            true
+        } else {
+            api.get_raw("/readyz")
+                .await
+                .map(|body| body.trim() == "ok")
+                .unwrap_or(false)
+        }
+    } else if cp_count >= 2 {
+        match api
+            .list_json(
+                &Gvk::core("v1", "Pod"),
+                Some("kube-system"),
+                Some("component=etcd"),
+            )
+            .await
+        {
+            Ok(etcd) => parse_etcd_ready(&etcd) == cp_count,
+            Err(err) if is_forbidden_error(&err) => api
+                .get_raw("/healthz")
+                .await
+                .map(|body| body.trim() == "ok")
+                .unwrap_or(false),
+            Err(err) => return Err(err),
+        }
+    } else {
+        api.get_raw("/healthz")
+            .await
+            .map(|body| body.trim() == "ok")
+            .unwrap_or(false)
+    };
+
+    let healthy = nodes.iter().all(|n| n.ready) && pods_not_running.is_empty() && etcd_ok;
+
+    Ok(StatusReport {
+        healthy,
+        nodes,
+        pods_not_running,
+        etcd_ok,
+        cert_min_days: None,
+        cert_next_renewal: None,
+        expected_version,
+        observed_version,
+    })
+}
+
 /// Probe the cluster through the control-plane anchors.
 ///
 /// The anchors are tried in config order: when the first control plane is
@@ -241,49 +426,12 @@ pub async fn collect(
     let connected = connected.ok_or_else(|| {
         last_err.unwrap_or_else(|| miette::miette!("cluster has no control-plane node"))
     })?;
-    let api = connected.api;
-
-    // Expected vs observed version (ADR-09): the record says what kurin
-    // installed; `/version` says what the apiserver runs now.
-    let expected_version = match crate::tasks::post::read_state(api.as_ref()).await {
-        Ok(Some(record)) => record.kubernetes_version().map(|v| format!("v{v}")),
-        Ok(None) => None,
-        Err(err) => {
-            log(&format!("status: kurin-state record unreadable ({err})"));
-            None
-        }
-    };
-    let observed_version = api
-        .get_raw("/version")
-        .await
-        .ok()
-        .and_then(|body| parse_git_version(&body));
-
-    let nodes = parse_nodes(&api.list_json(&Gvk::core("v1", "Node"), None, None).await?);
-    let pods_not_running = parse_pods_not_running(
-        &api.list_json(&Gvk::core("v1", "Pod"), Some(ALL_NAMESPACES), None)
-            .await?,
-    );
-
-    let etcd_ok = if cluster.distribution == Distribution::K3s {
-        // k3s runs etcd as part of the server process, not in a pod: ask the
-        // apiserver directly (any non-5xx answer means etcd is serving).
-        api.get_raw("/healthz/etcd").await.is_ok()
-    } else if cp.len() >= 2 {
-        let etcd = api
-            .list_json(
-                &Gvk::core("v1", "Pod"),
-                Some("kube-system"),
-                Some("component=etcd"),
-            )
-            .await?;
-        parse_etcd_ready(&etcd) == cp.len()
-    } else {
-        api.get_raw("/healthz")
-            .await
-            .map(|body| body.trim() == "ok")
-            .unwrap_or(false)
-    };
+    let mut report = collect_with_api(
+        connected.api.as_ref(),
+        Some(cluster.distribution),
+        Some(cp.len()),
+    )
+    .await?;
 
     let cert_min_days = if opts.certs {
         cert_min_days(cluster, pool).await?
@@ -302,21 +450,11 @@ pub async fn collect(
         }
     };
 
-    let healthy = nodes.iter().all(|n| n.ready)
-        && pods_not_running.is_empty()
-        && etcd_ok
-        && cert_min_days.unwrap_or(i64::MAX) >= 0;
+    report.cert_min_days = cert_min_days;
+    report.cert_next_renewal = cert_next_renewal;
+    report.healthy = report.healthy && cert_min_days.unwrap_or(i64::MAX) >= 0;
 
-    Ok(StatusReport {
-        healthy,
-        nodes,
-        pods_not_running,
-        etcd_ok,
-        cert_min_days,
-        cert_next_renewal,
-        expected_version,
-        observed_version,
-    })
+    Ok(report)
 }
 
 /// `gitVersion` from an apiserver `/version` body (`v1.33.2`).
@@ -518,6 +656,10 @@ role = "control-plane"
                     internal_ip: "192.168.1.11".into(),
                     container_runtime: "containerd://1.7.22".into(),
                     kernel_version: "6.8.0-45-generic".into(),
+                    os_image: None,
+                    arch: None,
+                    cpu_cores: None,
+                    memory_mb: None,
                 },
                 NodeStatus {
                     name: "worker01".into(),
@@ -527,6 +669,10 @@ role = "control-plane"
                     internal_ip: "192.168.1.21".into(),
                     container_runtime: "containerd://1.7.22".into(),
                     kernel_version: "6.8.0-45-generic".into(),
+                    os_image: None,
+                    arch: None,
+                    cpu_cores: None,
+                    memory_mb: None,
                 },
             ],
             pods_not_running: vec![],

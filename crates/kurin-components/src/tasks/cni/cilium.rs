@@ -301,6 +301,7 @@ mod tests {
                 ..Default::default()
             },
             addons: Default::default(),
+            state_record: true,
             source: String::new(),
         }
     }

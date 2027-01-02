@@ -251,6 +251,9 @@ pub struct ClusterSpec {
     pub packages: PackageSources,
     /// Declarative addons (v1alpha2; v1alpha1 `[storage]` maps into it).
     pub addons: BTreeMap<String, AddonSpec>,
+    /// Whether kurin writes `kube-system/ConfigMap kurin-state` after mutating
+    /// operations (defaults to `true`).
+    pub state_record: bool,
     /// Original config text, retained so validation can render spans.
     /// Never serialized or Debug-printed: it contains secrets.
     #[serde(skip)]
@@ -283,6 +286,7 @@ impl fmt::Debug for ClusterSpec {
             .field("registry", &self.registry)
             .field("packages", &self.packages)
             .field("addons", &self.addons)
+            .field("state_record", &self.state_record)
             .field("source", &"<redacted>")
             .finish()
     }
@@ -320,6 +324,15 @@ impl ClusterSpec {
     /// True when the cluster runs the CIS hardening profile (WP-75).
     pub fn is_cis(&self) -> bool {
         self.hardening == HardeningProfile::Cis
+    }
+    /// True when every node has persistent SSH credentials configured
+    /// (i.e. not `ssh.auth.method = "none"`).
+    pub fn has_ssh_credentials(&self) -> bool {
+        !self.nodes.is_empty()
+            && self
+                .nodes
+                .iter()
+                .all(|n| !matches!(n.ssh.auth, SshAuth::None))
     }
     /// Registry implementation, when one is configured.
     pub fn registry_kind(&self) -> Option<RegistryKind> {
@@ -495,6 +508,7 @@ impl ClusterSpec {
                 ..PackageSources::default()
             },
             addons: storage_addons(&cfg.storage),
+            state_record: true,
             source: String::new(),
         };
         Ok(spec)
@@ -524,6 +538,16 @@ impl ClusterSpec {
                         None => None,
                     },
                 },
+                SshAuth::None => {
+                    return Err(ConfigError::invalid(
+                        self.source.clone(),
+                        format!(
+                            "{field}.auth is method = \"none\" (kubeconfig-only); \
+                             host-level SSH operations require ephemeral SSH credentials \
+                             or configuring [ssh.auth]"
+                        ),
+                    ));
+                }
             };
             let become_password = match &node.ssh.become_password {
                 Some(p) => Some(p.resolve_for(&format!("{field}.become-password"))?),

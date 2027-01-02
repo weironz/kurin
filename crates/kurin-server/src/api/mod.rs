@@ -26,10 +26,22 @@ pub fn router() -> Router<AppState> {
             "/api/v1/clusters",
             get(clusters::list).post(clusters::create),
         )
+        .route(
+            "/api/v1/clusters/import-kubeconfig",
+            post(clusters::import_kubeconfig),
+        )
         .route("/api/v1/clusters/{name}", get(clusters::detail))
         .route(
             "/api/v1/clusters/{name}/config",
             get(clusters::get_config).put(clusters::put_config),
+        )
+        .route(
+            "/api/v1/clusters/{name}/kubeconfig",
+            axum::routing::put(clusters::update_kubeconfig),
+        )
+        .route(
+            "/api/v1/clusters/{name}/sync",
+            post(clusters::sync_from_cluster),
         )
         .route("/api/v1/clusters/{name}/refresh", post(clusters::refresh))
         .route("/api/v1/clusters/{name}/archive", post(clusters::archive))

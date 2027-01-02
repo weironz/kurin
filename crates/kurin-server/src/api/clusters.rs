@@ -1,6 +1,7 @@
 //! Cluster registration, import and configuration revisions (UI §6.6/§7).
 
 use std::path::Path;
+use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as AxumPath, State};
@@ -8,9 +9,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use kurin_api::{
-    AddNodesBody, ArchiveResponse, ClusterDetail, ClusterList, ClusterView, ConfigSummaryView,
-    ConfigView, CreateCluster, DesiredNodeView, Imported, ObservedNodeView, OperationSubmitted,
-    RefreshResponse, SaveConfig, Saved, SnapshotView,
+    AddNodesBody, ArchiveResponse, ClusterDetail, ClusterDriftView, ClusterList, ClusterView,
+    ConfigSummaryView, ConfigView, CreateCluster, DesiredNodeView, ImportKubeconfigBody, Imported,
+    ObservedNodeView, OperationSubmitted, RefreshResponse, SaveConfig, Saved, SnapshotView,
+    SyncClusterResponse, UpdateKubeconfigBody, VersionDriftView,
 };
 
 use crate::api::wp54::load_spec;
@@ -44,6 +46,20 @@ fn cluster_overview(
             .count() as u64;
         (ready, total)
     });
+    let observed_version = report
+        .as_ref()
+        .and_then(|v| v.get("observed_version"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let has_ssh = spec.map(|s| s.has_ssh_credentials()).unwrap_or(false);
+    let access_mode = match (record.has_kubeconfig, has_ssh) {
+        (true, true) => "hybrid",
+        (true, false) => "kubeconfig",
+        (false, true) => "ssh",
+        (false, false) => "none",
+    }
+    .to_string();
+    let drift = compute_drift(spec, report.as_ref());
     ClusterView {
         name: record.name.clone(),
         lifecycle: record.lifecycle.as_str().to_string(),
@@ -60,6 +76,12 @@ fn cluster_overview(
         kubernetes_version: spec
             .map(|spec| format!("v{}", spec.kubernetes_version))
             .unwrap_or_default(),
+        observed_version,
+        has_kubeconfig: record.has_kubeconfig,
+        has_ssh,
+        access_mode,
+        kubeconfig_server: record.kubeconfig_server.clone(),
+        drift,
         nodes_ready: nodes.map(|(ready, _)| ready),
         nodes_total: nodes.map(|(_, total)| total),
         health: derive_health(snapshot, report.as_ref()).to_string(),
@@ -68,6 +90,78 @@ fn cluster_overview(
         collect_error: snapshot.and_then(|row| row.error.clone()),
         active_operation: active,
     }
+}
+
+/// Compare configured spec against the last observed report. Nodes with
+/// `role = "lb"` or `role = "registry"` are never flagged missing because
+/// they do not register as Kubernetes `v1/Node` objects.
+pub(crate) fn compute_drift(
+    spec: Option<&kurin_config::Cluster>,
+    report: Option<&serde_json::Value>,
+) -> Option<ClusterDriftView> {
+    let spec = spec?;
+    let report = report?;
+    let configured_ver = spec.kubernetes_version.to_string();
+    let version_drift = report
+        .get("observed_version")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|obs_raw| {
+            let obs_norm = kurin_components::live::normalize_k8s_version(obs_raw);
+            if !obs_norm.is_empty() && obs_norm != configured_ver {
+                Some(VersionDriftView {
+                    configured: format!("v{configured_ver}"),
+                    observed: obs_raw.to_string(),
+                })
+            } else {
+                None
+            }
+        });
+
+    let observed_names: Vec<String> = report
+        .get("nodes")
+        .and_then(serde_json::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|n| n.get("name").and_then(serde_json::Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let desired_all: std::collections::BTreeSet<&str> =
+        spec.nodes.iter().map(|n| n.name.as_str()).collect();
+    let unmanaged_nodes: Vec<String> = observed_names
+        .iter()
+        .filter(|name| !desired_all.contains(name.as_str()))
+        .cloned()
+        .collect();
+
+    let missing_nodes: Vec<String> = if observed_names.is_empty() {
+        Vec::new()
+    } else {
+        let obs_set: std::collections::BTreeSet<&str> =
+            observed_names.iter().map(String::as_str).collect();
+        spec.nodes
+            .iter()
+            .filter(|n| {
+                matches!(
+                    n.role,
+                    kurin_config::NodeRole::ControlPlane | kurin_config::NodeRole::Worker
+                )
+            })
+            .filter(|n| !obs_set.contains(n.name.as_str()))
+            .map(|n| n.name.clone())
+            .collect()
+    };
+
+    let has_drift =
+        version_drift.is_some() || !unmanaged_nodes.is_empty() || !missing_nodes.is_empty();
+    Some(ClusterDriftView {
+        has_drift,
+        version_drift,
+        unmanaged_nodes,
+        missing_nodes,
+    })
 }
 
 /// The stored report JSON, when it parses.
@@ -135,6 +229,11 @@ pub(crate) async fn create(
                 spec.name
             )));
         }
+    }
+    if spec.name == "import-kubeconfig" {
+        return Err(ApiError::BadRequest(
+            "集群名不能使用保留字 import-kubeconfig".into(),
+        ));
     }
     let store = state.store();
     let existing = store.get_cluster(&spec.name)?;
@@ -311,6 +410,7 @@ pub(crate) async fn add_nodes(
         params: serde_json::json!({ "offline": body.offline }),
         actor: "api".into(),
         retry_of: None,
+        ephemeral_ssh: body.ssh,
     })?;
     Ok((
         StatusCode::ACCEPTED,
@@ -423,6 +523,11 @@ fn observed_nodes(snapshot: Option<&SnapshotRecord>) -> Vec<ObservedNodeView> {
                         .get("kubelet_version")
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_string),
+                    internal_ip: node
+                        .get("internal_ip")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|s| !s.is_empty() && *s != "?")
+                        .map(str::to_string),
                     os_image: node
                         .get("os_image")
                         .and_then(serde_json::Value::as_str)
@@ -481,6 +586,240 @@ pub(crate) async fn get_config(
     }))
 }
 
+/// `POST /api/v1/clusters/import-kubeconfig`: adopt an existing cluster
+/// purely via a (preferably read-only) kubeconfig YAML — zero SSH credentials
+/// required and zero in-cluster writes by default.
+pub(crate) async fn import_kubeconfig(
+    State(state): State<AppState>,
+    body: Result<Json<ImportKubeconfigBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(body) = body.map_err(|rejection| ApiError::bad_json(&rejection))?;
+    let yaml = body.kubeconfig.trim();
+    if yaml.is_empty() {
+        return Err(ApiError::BadRequest("kubeconfig 内容不能为空".into()));
+    }
+    let resolved_name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| kurin_kube::kubeconfig_cluster_name(yaml))
+        .ok_or_else(|| {
+            ApiError::BadRequest("无法从 kubeconfig 推断集群名称，请显式填写 name".into())
+        })?;
+    if resolved_name == "import-kubeconfig" {
+        return Err(ApiError::BadRequest(
+            "集群名不能使用保留字 import-kubeconfig".into(),
+        ));
+    }
+    let store = state.store();
+    if store.get_cluster(&resolved_name)?.is_some() {
+        return Err(ApiError::Conflict(format!("集群 {resolved_name:?} 已存在")));
+    }
+
+    let api = tokio::time::timeout(
+        Duration::from_secs(20),
+        kurin_kube::connect_kubeconfig(yaml),
+    )
+    .await
+    .map_err(|_| ApiError::BadRequest("连接 Kubernetes API 超时（20s）".into()))?
+    .map_err(|e| ApiError::BadRequest(format!("kubeconfig 无效或无法连接集群：{e}")))?;
+
+    let (live, report, addons) = tokio::time::timeout(Duration::from_secs(20), async {
+        let live = kurin_components::live::inspect_live(api.as_ref()).await?;
+        let report =
+            kurin_components::status::collect_with_api(api.as_ref(), Some(live.distribution), None)
+                .await?;
+        let addons = kurin_components::live::discover_live_addons(api.as_ref()).await;
+        Ok::<_, miette::Report>((live, report, addons))
+    })
+    .await
+    .map_err(|_| ApiError::BadRequest("探测集群实时状态超时（20s）".into()))?
+    .map_err(|e| ApiError::BadRequest(format!("读取集群实时状态失败：{e}")))?;
+
+    let toml = kurin_components::live::render_discovered_toml(
+        &resolved_name,
+        &live,
+        None,
+        body.state_record,
+    );
+    let spec = load_spec(&toml)?;
+    store.register_cluster(&resolved_name, Lifecycle::Active)?;
+    let revision =
+        store.import_cluster(&resolved_name, &toml, Some("Kubeconfig 纳管导入".into()))?;
+    let _ = store.set_lifecycle(&resolved_name, Lifecycle::Active)?;
+    store.set_kubeconfig(&resolved_name, Some(yaml))?;
+
+    let addons_json = serde_json::to_string(&addons).ok();
+    if let Ok(report_json) = serde_json::to_string(&report) {
+        let _ = store.save_snapshot_success(
+            &resolved_name,
+            &report_json,
+            false,
+            None,
+            addons_json.as_deref(),
+        );
+    }
+
+    let record = store
+        .get_cluster(&resolved_name)?
+        .ok_or(ApiError::NotFound)?;
+    let snapshot = store.get_snapshot(&resolved_name).ok().flatten();
+    Ok((
+        StatusCode::CREATED,
+        Json(Imported {
+            cluster: cluster_overview(&record, Some(&spec), snapshot.as_ref(), None),
+            rev: revision.rev,
+            sha256: revision.sha256,
+        }),
+    )
+        .into_response())
+}
+
+/// `PUT /api/v1/clusters/{name}/kubeconfig`: attach, replace, or clear the
+/// stored kubeconfig for an existing cluster.
+pub(crate) async fn update_kubeconfig(
+    State(state): State<AppState>,
+    AxumPath(name): AxumPath<String>,
+    body: Result<Json<UpdateKubeconfigBody>, JsonRejection>,
+) -> Result<Json<ClusterView>, ApiError> {
+    let Json(body) = body.map_err(|rejection| ApiError::bad_json(&rejection))?;
+    let store = state.store();
+    store.get_cluster(&name)?.ok_or(ApiError::NotFound)?;
+    let cleaned = body
+        .kubeconfig
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(yaml) = cleaned {
+        let api = tokio::time::timeout(
+            Duration::from_secs(15),
+            kurin_kube::connect_kubeconfig(yaml),
+        )
+        .await
+        .map_err(|_| ApiError::BadRequest("连接 Kubernetes API 超时（15s）".into()))?
+        .map_err(|e| ApiError::BadRequest(format!("kubeconfig 无效或无法连接：{e}")))?;
+        tokio::time::timeout(Duration::from_secs(15), api.get_raw("/version"))
+            .await
+            .map_err(|_| ApiError::BadRequest("验证 kubeconfig 超时（15s）".into()))?
+            .map_err(|e| ApiError::BadRequest(format!("kubeconfig 无法访问 /version：{e}")))?;
+    }
+    store.set_kubeconfig(&name, cleaned)?;
+    let record = store.get_cluster(&name)?.ok_or(ApiError::NotFound)?;
+    if cleaned.is_some() {
+        let _ = state.collector().request_refresh(&record);
+    }
+    let spec = current_spec(store, &name);
+    let snapshot = store.get_snapshot(&name).ok().flatten();
+    let active = store.active_operation(&name)?.map(|op| op.id);
+    Ok(Json(cluster_overview(
+        &record,
+        spec.as_ref(),
+        snapshot.as_ref(),
+        active,
+    )))
+}
+
+/// `POST /api/v1/clusters/{name}/sync`: align stored configuration revision
+/// with live Kubernetes API state (preserving comments, SSH credentials,
+/// addons, registry, and lb/registry nodes).
+pub(crate) async fn sync_from_cluster(
+    State(state): State<AppState>,
+    AxumPath(name): AxumPath<String>,
+) -> Result<Json<SyncClusterResponse>, ApiError> {
+    let store = state.store();
+    store.get_cluster(&name)?.ok_or(ApiError::NotFound)?;
+    let revision = store
+        .current_revision(&name)?
+        .ok_or_else(|| ApiError::Conflict(format!("集群 {name:?} 还没有配置")))?;
+    let spec = kurin_config::parse_str(Path::new("cluster.toml"), &revision.toml)
+        .map_err(|e| ApiError::BadRequest(format!("{e}")))?;
+    let kubeconfig = store.get_kubeconfig(&name)?;
+
+    let api: std::sync::Arc<dyn kurin_kube::ClusterApi> = if let Some(yaml) = kubeconfig.as_deref()
+    {
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            kurin_kube::connect_kubeconfig(yaml),
+        )
+        .await
+        .map_err(|_| ApiError::BadRequest("连接 Kubernetes API 超时（20s）".into()))?
+        .map_err(|e| ApiError::BadRequest(format!("无法通过 kubeconfig 连接集群：{e}")))?
+    } else if spec.has_ssh_credentials() {
+        let secrets = spec
+            .resolve_secrets()
+            .map_err(|e| ApiError::BadRequest(format!("{e}")))?;
+        let pool: std::sync::Arc<dyn kurin_core::executor::SessionPool> = std::sync::Arc::new(
+            kurin_ssh::SshSessionPool::from_cluster(&spec, &secrets)
+                .map_err(|e| ApiError::BadRequest(format!("{e}")))?,
+        );
+        let anchors: Vec<String> = spec.control_plane().map(|n| n.name.clone()).collect();
+        let mut log = |_msg: &str| {};
+        kurin_kube::connect(
+            &pool,
+            &anchors,
+            spec.distribution.into(),
+            None,
+            anchors.len() >= 2,
+            &mut log,
+        )
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("无法通过 SSH 连接集群 API：{e}")))?
+        .api
+    } else {
+        return Err(ApiError::BadRequest(
+            "集群既未配置 kubeconfig，也未保存 SSH 凭据，无法从集群同步".into(),
+        ));
+    };
+
+    let (live, report, addons) = tokio::time::timeout(Duration::from_secs(25), async {
+        let live = kurin_components::live::inspect_live(api.as_ref()).await?;
+        let report = kurin_components::status::collect_with_api(
+            api.as_ref(),
+            Some(spec.distribution),
+            Some(spec.control_plane().count()),
+        )
+        .await?;
+        let addons = kurin_components::live::discover_live_addons(api.as_ref()).await;
+        Ok::<_, miette::Report>((live, report, addons))
+    })
+    .await
+    .map_err(|_| ApiError::BadRequest("从集群同步状态超时（25s）".into()))?
+    .map_err(|e| ApiError::BadRequest(format!("读取集群实时状态失败：{e}")))?;
+
+    let addons_json = serde_json::to_string(&addons).ok();
+    if let Ok(report_json) = serde_json::to_string(&report) {
+        let _ =
+            store.save_snapshot_success(&name, &report_json, false, None, addons_json.as_deref());
+    }
+
+    let (synced_toml, summary) = kurin_components::live::sync_toml_with_live(&revision.toml, &live)
+        .map_err(|e| ApiError::BadRequest(format!("{e}")))?;
+    let (rev, sha256) = if summary.changed {
+        let saved = store.save_config(
+            &name,
+            &synced_toml,
+            revision.rev,
+            Some("从集群实时状态同步".into()),
+        )?;
+        (saved.rev, saved.sha256)
+    } else {
+        (revision.rev, revision.sha256)
+    };
+
+    Ok(Json(SyncClusterResponse {
+        changed: summary.changed,
+        rev,
+        sha256,
+        version_from: summary.version_from,
+        version_to: summary.version_to,
+        nodes_added: summary.nodes_added,
+        nodes_removed: summary.nodes_removed,
+        nodes_updated: summary.nodes_updated,
+    }))
+}
+
 /// `PUT /api/v1/clusters/{name}/config`: append a revision; a stale
 /// `base_rev` is a 409 (UI §6.6).
 pub(crate) async fn put_config(
@@ -496,4 +835,84 @@ pub(crate) async fn put_config(
         rev: revision.rev,
         sha256: revision.sha256,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_drift_ignores_lb_and_registry_nodes() {
+        let toml = r#"version = "v1alpha2"
+name = "drift-test"
+[kubernetes]
+version = "1.37.4"
+distribution = "kubeadm"
+[ssh]
+user = "root"
+[ssh.auth]
+method = "none"
+[nodes.cp-1]
+address = "10.0.0.11"
+role = "control-plane"
+[nodes.w-old]
+address = "10.0.0.21"
+role = "worker"
+[nodes.lb-1]
+address = "10.0.0.50"
+role = "lb"
+[nodes.reg-1]
+address = "10.0.0.60"
+role = "registry"
+"#;
+        let spec = kurin_config::parse_str(Path::new("cluster.toml"), toml).expect("spec");
+        let report = serde_json::json!({
+            "observed_version": "v1.38.0",
+            "nodes": [
+                { "name": "cp-1", "ready": true },
+                { "name": "w-new", "ready": true }
+            ]
+        });
+        let drift = compute_drift(Some(&spec), Some(&report)).expect("drift");
+        assert!(drift.has_drift);
+        assert_eq!(
+            drift.version_drift,
+            Some(VersionDriftView {
+                configured: "v1.37.4".into(),
+                observed: "v1.38.0".into(),
+            })
+        );
+        assert_eq!(drift.unmanaged_nodes, vec!["w-new"]);
+        assert_eq!(drift.missing_nodes, vec!["w-old"]);
+    }
+
+    #[test]
+    fn compute_drift_clean_when_version_and_kube_nodes_match() {
+        let toml = r#"version = "v1alpha2"
+name = "clean-test"
+[kubernetes]
+version = "1.38.0"
+distribution = "kubeadm"
+[ssh]
+user = "root"
+[ssh.auth]
+method = "none"
+[nodes.cp-1]
+address = "10.0.0.11"
+role = "control-plane"
+[nodes.lb-1]
+address = "10.0.0.50"
+role = "lb"
+"#;
+        let spec = kurin_config::parse_str(Path::new("cluster.toml"), toml).expect("spec");
+        let report = serde_json::json!({
+            "observed_version": "v1.38.0+k3s1",
+            "nodes": [{ "name": "cp-1", "ready": true }]
+        });
+        let drift = compute_drift(Some(&spec), Some(&report)).expect("drift");
+        assert!(!drift.has_drift);
+        assert!(drift.version_drift.is_none());
+        assert!(drift.unmanaged_nodes.is_empty());
+        assert!(drift.missing_nodes.is_empty());
+    }
 }

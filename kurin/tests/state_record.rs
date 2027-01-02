@@ -192,20 +192,21 @@ async fn record_round_trips_through_the_configmap() {
 }
 
 #[test]
-fn add_nodes_prefers_the_record_version() {
+fn add_nodes_prefers_the_live_probe_version() {
     let record = record(&cluster());
-    // The record says 1.33.1; a stale live probe must not win.
+    // Live /version reports 1.33.2; a stale kurin-state record (1.33.1) must not win.
     assert_eq!(
         running_version(Some(&record), Some("v1.33.2")).as_deref(),
-        Some("1.33.1")
+        Some("1.33.2")
     );
 }
 
 #[test]
-fn add_nodes_falls_back_to_the_probe() {
+fn add_nodes_falls_back_to_the_record_version() {
+    let record = record(&cluster());
     assert_eq!(
-        running_version(None, Some("v1.33.2")).as_deref(),
-        Some("1.33.2")
+        running_version(Some(&record), None).as_deref(),
+        Some("1.33.1")
     );
     assert_eq!(running_version(None, None), None);
 }

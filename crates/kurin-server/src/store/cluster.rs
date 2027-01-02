@@ -91,6 +91,10 @@ pub struct ClusterRecord {
     pub current_rev: i64,
     pub created_at: String,
     pub updated_at: String,
+    /// Whether a kubeconfig YAML is stored for this cluster.
+    pub has_kubeconfig: bool,
+    /// Non-secret apiserver URL extracted from the stored kubeconfig, if any.
+    pub kubeconfig_server: Option<String>,
 }
 
 /// A stored configuration revision.
@@ -148,6 +152,8 @@ impl Store {
                 current_rev: 0,
                 created_at: timestamp.clone(),
                 updated_at: timestamp,
+                has_kubeconfig: false,
+                kubeconfig_server: None,
             })
         })
     }
@@ -181,12 +187,47 @@ impl Store {
     pub fn list_clusters(&self) -> Result<Vec<ClusterRecord>, StoreError> {
         self.read(|conn| {
             let mut statement = conn.prepare(
-                "SELECT name, lifecycle, current_rev, created_at, updated_at \
+                "SELECT name, lifecycle, current_rev, created_at, updated_at, kubeconfig \
                  FROM clusters ORDER BY name",
             )?;
             let rows = statement.query_map([], row_to_cluster)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(StoreError::from)
+        })
+    }
+
+    /// Store (or clear when `None`/empty) a cluster's kubeconfig YAML.
+    pub fn set_kubeconfig(&self, name: &str, kubeconfig: Option<&str>) -> Result<(), StoreError> {
+        let name = name.to_string();
+        let value = kubeconfig
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        self.write(move |conn| {
+            let timestamp = now();
+            let changed = conn.execute(
+                "UPDATE clusters SET kubeconfig = ?2, updated_at = ?3 WHERE name = ?1",
+                params![&name, value, &timestamp],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound(name));
+            }
+            Ok(())
+        })
+    }
+
+    /// Read a cluster's stored kubeconfig YAML, if any.
+    pub fn get_kubeconfig(&self, name: &str) -> Result<Option<String>, StoreError> {
+        let name = name.to_string();
+        self.read(move |conn| {
+            let row: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT kubeconfig FROM clusters WHERE name = ?1",
+                    [&name],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(row.flatten().filter(|s| !s.trim().is_empty()))
         })
     }
 
@@ -413,7 +454,7 @@ fn current_rev(conn: &Connection, name: &str) -> Result<Option<i64>, StoreError>
 
 fn load_cluster(conn: &Connection, name: &str) -> Result<Option<ClusterRecord>, StoreError> {
     conn.query_row(
-        "SELECT name, lifecycle, current_rev, created_at, updated_at \
+        "SELECT name, lifecycle, current_rev, created_at, updated_at, kubeconfig \
          FROM clusters WHERE name = ?1",
         [name],
         row_to_cluster,
@@ -457,12 +498,21 @@ fn row_to_cluster(row: &Row<'_>) -> rusqlite::Result<ClusterRecord> {
             )),
         )
     })?;
+    let raw_kubeconfig: Option<String> = row.get(5)?;
+    let kc = raw_kubeconfig
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let has_kubeconfig = kc.is_some();
+    let kubeconfig_server = kc.and_then(kurin_kube::kubeconfig_server_url);
     Ok(ClusterRecord {
         name: row.get(0)?,
         lifecycle,
         current_rev: row.get(2)?,
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
+        has_kubeconfig,
+        kubeconfig_server,
     })
 }
 

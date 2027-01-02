@@ -5,6 +5,33 @@ All notable changes to kurin. Format follows Keep a Changelog; semver.
 ## Unreleased
 
 ### Added
+- Minimal-privilege `kubeconfig`-only cluster adoption and monitoring (zero
+  persistent SSH credentials required):
+  - `SshAuth::None` (`[ssh.auth] method = "none"`) and top-level
+    `state-record = false` (plus CLI `--no-state-record` on `create cluster`,
+    `add nodes`, `upgrade`, and `addon install|upgrade|remove`) to skip writing
+    `kube-system/ConfigMap kurin-state` into clusters.
+  - Direct kubeconfig client helpers in `kurin-kube` (`connect_kubeconfig`,
+    `connect_kubeconfig_file`, `kubeconfig_cluster_name`,
+    `kubeconfig_server_url`) and RBAC-resilient live discovery & sync module
+    `crates/kurin-components/src/live.rs` (`inspect_live`,
+    `discover_live_addons`, `render_discovered_toml`, `sync_toml_with_live`).
+  - `kurin-server` schema V5 (`clusters.kubeconfig`), kubeconfig-first status
+    collector, out-of-band drift detection (`version_drift`, `unmanaged_nodes`,
+    `missing_nodes` excluding `lb`/`registry`), new endpoints
+    `POST /api/v1/clusters/import-kubeconfig`,
+    `PUT /api/v1/clusters/{name}/kubeconfig`, and
+    `POST /api/v1/clusters/{name}/sync`, plus memory-only ephemeral one-shot SSH
+    credentials (never persisted to SQLite, secrets registered with bus
+    redactor, `0600` temp PEM files auto-deleted on drop).
+  - CLI additions: `kurin status --kubeconfig`, `kurin import --kubeconfig`
+    (`[--name] [--no-state-record]`), `kurin config sync -f <file>
+    [--kubeconfig] [--dry-run]`, and `kurin addon list --kubeconfig`.
+  - Dioxus UI additions: **Adopt Cluster (Kubeconfig)** modal, access-mode &
+    drift tags on the cluster list, drift banner with one-click **Sync from live
+    cluster**, **Configure / Replace Kubeconfig** modal, and reusable
+    `EphemeralSshFields` in host-mutating modals when a cluster has no saved SSH
+    credentials.
 - Shared pure-`serde` wire DTO crate `crates/kurin-api` (`session`, `error`,
   `meta`, `clusters`, `operations`, `wizard`, `addons`, `packages`, and
   `events`/`PlanView` mirrors) usable on `wasm32-unknown-unknown`, `musl`,
@@ -27,6 +54,10 @@ All notable changes to kurin. Format follows Keep a Changelog; semver.
   `/opt/local-path-provisioner`.
 
 ### Changed
+- `kurin add nodes` now probes live `/version` first (falling back to
+  `kurin-state` only if `/version` fails) and warns on version drift;
+  `kurin addon list` and the server collector reconcile optional `kurin-state`
+  entries against live Helm release secrets.
 - Replaced the React/TypeScript/Ant Design `web/` frontend with
   `crates/kurin-ui`; `kurin-server` now embeds `crates/kurin-ui/dist/`
   with explicit `application/wasm` MIME handling. Measured x86_64 static

@@ -8,6 +8,7 @@ pub mod component;
 pub mod discover;
 pub mod etcd;
 pub mod import;
+pub mod live;
 pub mod plan;
 pub mod precheck;
 pub mod seed;

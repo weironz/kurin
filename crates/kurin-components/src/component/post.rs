@@ -173,8 +173,8 @@ impl Component for StateRecord {
         ComponentKind::Post
     }
 
-    fn enabled(&self, _spec: &Cluster) -> bool {
-        true
+    fn enabled(&self, spec: &Cluster) -> bool {
+        spec.state_record
     }
 
     fn validate(&self, _spec: &Cluster, _d: &mut Diagnostics) {}
@@ -306,6 +306,25 @@ labels = {{"node-role.kurin.io/pool" = "general"}}
             crate::test_util::phase_ids(&crate::test_util::plan_for(&cis), "post")
                 .iter()
                 .any(|id| id.starts_with("post/psa-labels"))
+        );
+    }
+
+    #[test]
+    fn state_record_is_omitted_when_disabled() {
+        let off = cluster(
+            &(base("")
+                .replace("version = \"v1alpha1\"", "version = \"v1alpha2\"")
+                .replace(
+                    "name = \"postcomp\"",
+                    "name = \"postcomp\"\nstate-record = false",
+                )),
+        );
+        assert!(!off.state_record);
+        assert!(!StateRecord.enabled(&off));
+        assert!(
+            !crate::test_util::phase_ids(&crate::test_util::plan_for(&off), "post")
+                .iter()
+                .any(|id| id.starts_with("post/state-record"))
         );
     }
 }

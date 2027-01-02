@@ -17,14 +17,8 @@ use miette::Result;
 use crate::output::{OpSession, OutputOpts};
 use crate::{Params, Prepared};
 
-/// Read the installed addon inventory from the cluster's `kurin-state`
-/// record (`kurin addon list`): addon name → its [`AddonRecord`].
-///
-/// # Errors
-///
-/// A diagnostic when the cluster cannot be reached or its `kurin-state`
-/// record is unreadable. A malformed single entry is skipped with a
-/// warning instead of failing the whole listing.
+/// Read the installed addon inventory by reconciling optional `kurin-state`
+/// entries against live Helm release secrets (`owner=helm`).
 pub async fn inventory(spec: &Cluster) -> Result<BTreeMap<String, AddonRecord>> {
     let secrets = spec.resolve_secrets()?;
     let pool: Arc<dyn SessionPool> =
@@ -40,22 +34,15 @@ pub async fn inventory(spec: &Cluster) -> Result<BTreeMap<String, AddonRecord>> 
         &mut log,
     )
     .await?;
-    let Some(state) = crate::read_state(connected.api.as_ref()).await? else {
-        return Ok(BTreeMap::new());
-    };
-    let mut inventory = BTreeMap::new();
-    for (name, value) in state.addons {
-        match serde_json::from_value::<AddonRecord>(value) {
-            Ok(record) => {
-                inventory.insert(name, record);
-            }
-            Err(err) => tracing::warn!(
-                addon = %name,
-                "the kurin-state addon entry is invalid: {err}"
-            ),
-        }
-    }
-    Ok(inventory)
+    Ok(kurin_components::live::discover_live_addons(connected.api.as_ref()).await)
+}
+
+/// Read the installed addon inventory purely via a kubeconfig file (zero SSH).
+pub async fn inventory_from_kubeconfig(
+    kubeconfig_path: &std::path::Path,
+) -> Result<BTreeMap<String, AddonRecord>> {
+    let api = kurin_kube::connect_kubeconfig_file(kubeconfig_path).await?;
+    Ok(kurin_components::live::discover_live_addons(api.as_ref()).await)
 }
 
 /// Prepare an addon install/remove run.

@@ -204,6 +204,7 @@ fn cluster_one_cp() -> kurin_config::Cluster {
             ..Default::default()
         },
         addons: Default::default(),
+        state_record: true,
         source: String::new(),
     }
 }
@@ -234,6 +235,10 @@ fn expected_nodes_healthy() -> Vec<status::NodeStatus> {
         internal_ip: "?".into(),
         container_runtime: "?".into(),
         kernel_version: "?".into(),
+        os_image: None,
+        arch: None,
+        cpu_cores: None,
+        memory_mb: None,
     }]
 }
 

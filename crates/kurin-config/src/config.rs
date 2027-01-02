@@ -310,6 +310,8 @@ pub enum SshAuth {
         #[serde(default)]
         passphrase: Option<SecretRef>,
     },
+    /// Kubeconfig-only / API-managed cluster with no persistent SSH credentials.
+    None,
 }
 
 /// R8: the derived Debug would print the sudo password verbatim.
@@ -379,6 +381,7 @@ impl std::fmt::Debug for SshAuth {
                 .field("key_path", key_path)
                 .field("passphrase", &passphrase.as_ref().map(|_| "******"))
                 .finish(),
+            SshAuth::None => f.write_str("None"),
         }
     }
 }

@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use kurin_api::{ArchiveResponse, ClusterDetail, OperationView, SubmitBody};
 use serde_json::json;
 
+use crate::components::ephemeral_ssh::{EphemeralSshDraft, EphemeralSshFields};
 use crate::components::primitives::{Alert, Modal};
 use crate::i18n::{t, t_vars, use_locale};
 use crate::platform::{api_fetch_json, percent_encode, HttpMethod};
@@ -14,15 +15,18 @@ pub fn ClusterDangerZone(detail: ClusterDetail) -> Element {
 
     let name = detail.cluster.name.clone();
     let busy = detail.cluster.active_operation.is_some();
+    let has_ssh = detail.cluster.has_ssh;
     let desired_nodes = detail.desired_nodes.clone();
 
     let mut delete_node_open = use_signal(|| false);
     let mut selected_node = use_signal(String::new);
     let mut deleting_node = use_signal(|| false);
+    let delete_node_ssh = use_signal(EphemeralSshDraft::default);
 
     let mut destroy_open = use_signal(|| false);
     let mut destroy_confirm = use_signal(String::new);
     let mut destroying = use_signal(|| false);
+    let destroy_ssh = use_signal(EphemeralSshDraft::default);
 
     let mut archive_open = use_signal(|| false);
     let mut archiving = use_signal(|| false);
@@ -35,6 +39,17 @@ pub fn ClusterDangerZone(detail: ClusterDetail) -> Element {
         if target_node.is_empty() || *deleting_node.read() {
             return;
         }
+        let ssh = if !has_ssh {
+            match delete_node_ssh.read().to_body() {
+                Ok(body) => Some(body),
+                Err(key) => {
+                    error.set(Some(t(key)));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let cluster = name_for_delete_node.clone();
         deleting_node.set(true);
         error.set(None);
@@ -44,6 +59,7 @@ pub fn ClusterDangerZone(detail: ClusterDetail) -> Element {
                 kind: "delete-node".to_string(),
                 params: json!({ "node": target_node }),
                 confirm: Some(cluster),
+                ssh,
             })
             .unwrap_or_else(|_| json!({}));
             match api_fetch_json::<OperationView>(HttpMethod::Post, &path, &[], Some(&body)).await {
@@ -66,6 +82,17 @@ pub fn ClusterDangerZone(detail: ClusterDetail) -> Element {
         if *destroy_confirm.read() != name_for_destroy || *destroying.read() {
             return;
         }
+        let ssh = if !has_ssh {
+            match destroy_ssh.read().to_body() {
+                Ok(body) => Some(body),
+                Err(key) => {
+                    error.set(Some(t(key)));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let cluster = name_for_destroy.clone();
         destroying.set(true);
         error.set(None);
@@ -75,6 +102,7 @@ pub fn ClusterDangerZone(detail: ClusterDetail) -> Element {
                 kind: "delete-cluster".to_string(),
                 params: json!({}),
                 confirm: Some(cluster),
+                ssh,
             })
             .unwrap_or_else(|_| json!({}));
             match api_fetch_json::<OperationView>(HttpMethod::Post, &path, &[], Some(&body)).await {
@@ -230,9 +258,12 @@ pub fn ClusterDangerZone(detail: ClusterDetail) -> Element {
                         "{t(\"danger.deleteNode\")}"
                     }
                 }),
-                div { "data-testid": "danger-delete-node-modal",
+                div { class: "flex-col gap-sm", "data-testid": "danger-delete-node-modal",
                     p { style: "margin: 0;",
                         "{t_vars(\"danger.deleteNode.confirmContent\", &[(\"cluster\", &name), (\"node\", &current_node)])}"
+                    }
+                    if !has_ssh {
+                        EphemeralSshFields { draft: delete_node_ssh, disabled: *deleting_node.read() }
                     }
                 }
             }
@@ -268,6 +299,9 @@ pub fn ClusterDangerZone(detail: ClusterDetail) -> Element {
                         "data-testid": "danger-destroy-input",
                         value: "{current_destroy_input}",
                         oninput: move |ev| destroy_confirm.set(ev.value()),
+                    }
+                    if !has_ssh {
+                        EphemeralSshFields { draft: destroy_ssh, disabled: *destroying.read() }
                     }
                 }
             }

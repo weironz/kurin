@@ -36,6 +36,7 @@ mod plan_view;
 mod precheck;
 mod progress;
 mod status;
+mod sync;
 mod upgrade;
 
 use std::path::{Path, PathBuf};
@@ -53,9 +54,11 @@ use semver::Version;
 use tokio_util::sync::CancellationToken;
 
 pub use addon::inventory as addon_inventory;
-pub use import::ImportOptions;
+pub use addon::inventory_from_kubeconfig as addon_inventory_from_kubeconfig;
+pub use import::{ImportOptions, KubeconfigImportOptions};
 pub use kurin_components::certs::NodeCerts;
 pub use kurin_components::import::ImportReport;
+pub use kurin_components::live::SyncSummary;
 pub use kurin_components::precheck::PrecheckReport;
 pub use kurin_components::status::StatusOpts;
 pub use kurin_components::status::StatusReport;
@@ -65,6 +68,7 @@ pub use output::{JsonMode, LogFormat, OpOutcome, OpResult, OutputOpts};
 pub use plan_only::plan_only;
 pub use plan_view::{plan_view, DriftView, PhaseView, PlanView, TaskView};
 pub use precheck::precheck_with_handle;
+pub use sync::SyncOptions;
 
 /// One operation request: what to do, against which cluster, with which
 /// operation-specific parameters.
@@ -569,10 +573,33 @@ pub async fn import(opts: &ImportOptions, out: OutputOpts) -> Result<ImportRepor
     import::import(opts, out).await
 }
 
+/// `kurin import --kubeconfig`: reconstruct a `v1alpha2` config directly from
+/// live Kubernetes API state (zero SSH).
+pub async fn import_from_kubeconfig(
+    opts: &KubeconfigImportOptions,
+    out: OutputOpts,
+) -> Result<ImportReport> {
+    import::import_from_kubeconfig(opts, out).await
+}
+
+/// `kurin config sync`: synchronize a cluster TOML file with observed live state.
+pub async fn config_sync(opts: &SyncOptions, out: OutputOpts) -> Result<SyncSummary> {
+    sync::config_sync(opts, out).await
+}
+
 /// `kurin status`: probe the cluster and print the report. Returns the
 /// structured report so the caller can map `healthy` to an exit code.
 pub async fn status(spec: &Cluster, opts: StatusOpts, out: OutputOpts) -> Result<StatusReport> {
     status::status(spec, opts, out).await
+}
+
+/// `kurin status --kubeconfig`: probe the cluster directly via kubeconfig (zero SSH).
+pub async fn status_from_kubeconfig(
+    kubeconfig_path: &Path,
+    spec: Option<&Cluster>,
+    out: OutputOpts,
+) -> Result<StatusReport> {
+    status::status_from_kubeconfig(kubeconfig_path, spec, out).await
 }
 
 /// `kurin precheck`: read-only host audit; prints the report and returns it.

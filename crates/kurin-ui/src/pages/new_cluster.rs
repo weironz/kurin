@@ -268,6 +268,7 @@ pub fn NewClusterPage() -> Element {
                     kind: "create".to_string(),
                     params: json!({}),
                     confirm: None,
+                    ssh: None,
                 })
                 .map_err(|e| e.to_string())?;
                 let encoded = percent_encode(&cluster_name);

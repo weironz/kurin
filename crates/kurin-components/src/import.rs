@@ -252,6 +252,9 @@ fn rewrite_cluster_auth(doc: &mut DocumentMut, auth: &SshAuth) {
                 table.insert("passphrase", Item::Value(secret_value(passphrase)));
             }
         }
+        SshAuth::None => {
+            table.insert("method", Item::Value(Value::from("none")));
+        }
     }
 }
 

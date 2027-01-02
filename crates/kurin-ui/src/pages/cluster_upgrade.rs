@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use kurin_api::{OperationView, SubmitBody};
 use serde_json::json;
 
+use crate::components::ephemeral_ssh::{EphemeralSshDraft, EphemeralSshFields};
 use crate::components::primitives::{Alert, Modal};
 use crate::i18n::{t, t_vars, use_locale};
 use crate::platform::{api_fetch_json, percent_encode, HttpMethod};
@@ -59,6 +60,7 @@ pub fn validate_upgrade_input(
 pub fn ClusterUpgradeDialog(
     cluster: String,
     current_version: String,
+    has_ssh: bool,
     open: bool,
     busy: bool,
     on_close: EventHandler<()>,
@@ -69,6 +71,7 @@ pub fn ClusterUpgradeDialog(
     let mut target = use_signal(String::new);
     let mut batch = use_signal(|| "1".to_string());
     let mut force_drain_failure = use_signal(|| false);
+    let mut ssh_draft = use_signal(EphemeralSshDraft::default);
     let mut target_error = use_signal(|| None::<&'static str>);
     let mut batch_error = use_signal(|| None::<&'static str>);
     let mut submit_error = use_signal(|| None::<String>);
@@ -81,6 +84,7 @@ pub fn ClusterUpgradeDialog(
             target.set(String::new());
             batch.set("1".to_string());
             force_drain_failure.set(false);
+            ssh_draft.set(EphemeralSshDraft::default());
             target_error.set(None);
             batch_error.set(None);
             submit_error.set(None);
@@ -109,6 +113,18 @@ pub fn ClusterUpgradeDialog(
             }
         };
 
+        let ssh = if !has_ssh && !dry_run {
+            match ssh_draft.read().to_body() {
+                Ok(body) => Some(body),
+                Err(key) => {
+                    submit_error.set(Some(t(key)));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+
         let force_drain = *force_drain_failure.read();
         submitting.set(true);
         submit_error.set(None);
@@ -123,6 +139,7 @@ pub fn ClusterUpgradeDialog(
                     "force_drain_failure": force_drain,
                 }),
                 confirm: None,
+                ssh,
             })
             .unwrap_or_else(|_| json!({}));
             match api_fetch_json::<OperationView>(HttpMethod::Post, &path, &[], Some(&body)).await {
@@ -212,6 +229,10 @@ pub fn ClusterUpgradeDialog(
                         span { "{t(\"upgrade.forceDrainFailure\")}" }
                     }
                     span { class: "form-extra", "{t(\"upgrade.forceDrainFailureExtra\")}" }
+                }
+
+                if !has_ssh {
+                    EphemeralSshFields { draft: ssh_draft, disabled }
                 }
 
                 if let Some(msg) = api_err {

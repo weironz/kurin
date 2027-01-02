@@ -124,7 +124,10 @@ enum Commands {
     Status {
         /// Config file (.toml or .yaml).
         #[arg(short, long)]
-        file: PathBuf,
+        file: Option<PathBuf>,
+        /// Probe directly through a kubeconfig file (zero SSH; skips host cert checks).
+        #[arg(long, value_name = "FILE")]
+        kubeconfig: Option<PathBuf>,
     },
     /// Upgrade the cluster's Kubernetes components to a pinned version.
     Upgrade {
@@ -149,6 +152,9 @@ enum Commands {
         /// upgrade (unsafe: the node is upgraded while still running pods).
         #[arg(long)]
         force_drain_failure: bool,
+        /// Do not write `kube-system/ConfigMap kurin-state` in the cluster.
+        #[arg(long)]
+        no_state_record: bool,
     },
     /// Build and inspect OCI packages for air-gapped installs (WP-32).
     Package {
@@ -488,6 +494,9 @@ enum AddWhat {
         /// `--package` (WP-34).
         #[arg(long, value_name = "DIR|URI")]
         offline: Option<String>,
+        /// Do not write `kube-system/ConfigMap kurin-state` in the cluster.
+        #[arg(long)]
+        no_state_record: bool,
         /// Nodes to append to the config before joining them (WP-27).
         #[command(flatten)]
         quick: quick::AddNodeArgs,
@@ -560,6 +569,18 @@ enum ConfigWhat {
         #[arg(long, value_enum, default_value_t = SchemaVersion::V1Alpha2)]
         version: SchemaVersion,
     },
+    /// Align a local cluster config file with live cluster version and nodes.
+    Sync {
+        /// Config file (.toml) to update.
+        #[arg(short, long)]
+        file: PathBuf,
+        /// Probe live state via this kubeconfig file (zero SSH).
+        #[arg(long, value_name = "FILE")]
+        kubeconfig: Option<PathBuf>,
+        /// Print detected changes without modifying the file.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 /// Schema version printed by `create config`.
@@ -604,6 +625,9 @@ enum CreateWhat {
         /// Resume from the run-state file (skips already-done tasks).
         #[arg(long)]
         resume: bool,
+        /// Do not write `kube-system/ConfigMap kurin-state` in the cluster.
+        #[arg(long)]
+        no_state_record: bool,
         /// Quick-create parameters: build the config from the command line.
         #[command(flatten)]
         quick: QuickArgs,
@@ -650,15 +674,24 @@ struct LogsArgs {
     level: Option<String>,
 }
 
-/// `kurin import --from-cluster` options (WP-73).
+/// `kurin import --from-cluster` (WP-73) or `kurin import --kubeconfig`.
 #[derive(clap::Args)]
 struct ImportArgs {
-    /// Reconstruct from a running cluster's kurin-state record.
-    #[arg(long, required = true)]
+    /// Reconstruct from a running cluster's kurin-state record over SSH.
+    #[arg(long, conflicts_with = "kubeconfig")]
     from_cluster: bool,
-    /// Control-plane node to read the state through.
+    /// Reconstruct a v1alpha2 config directly via a kubeconfig file (zero SSH).
+    #[arg(long, value_name = "FILE", conflicts_with = "from_cluster")]
+    kubeconfig: Option<PathBuf>,
+    /// Cluster name to emit when importing via `--kubeconfig`.
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+    /// Set `state-record = false` in the emitted config (kubeconfig import).
     #[arg(long)]
-    host: IpAddr,
+    no_state_record: bool,
+    /// Control-plane node to read the state through (`--from-cluster`).
+    #[arg(long)]
+    host: Option<IpAddr>,
     /// SSH login user on the host.
     #[arg(long, default_value = "root")]
     user: String,
@@ -760,8 +793,12 @@ async fn run(cli: Cli) -> Result<()> {
             batch,
             offline,
             force_drain_failure,
+            no_state_record,
         } => {
-            let spec = ops::load_config(&file)?;
+            let mut spec = ops::load_config(&file)?;
+            if no_state_record {
+                spec.state_record = false;
+            }
             let target = with_kubernetes
                 .as_deref()
                 .map(|v| v.trim_start_matches('v'))
@@ -962,9 +999,18 @@ async fn run(cli: Cli) -> Result<()> {
                 )),
             }
         }
-        Commands::Status { file } => {
-            let spec = ops::load_config(&file)?;
-            let report = ops::status(&spec, StatusOpts { certs: true }, out).await?;
+        Commands::Status { file, kubeconfig } => {
+            let report = if let Some(kc) = kubeconfig.as_deref() {
+                let spec = file.as_deref().map(ops::load_config).transpose()?;
+                ops::status_from_kubeconfig(kc, spec.as_ref(), out).await?
+            } else if let Some(file) = file.as_deref() {
+                let spec = ops::load_config(file)?;
+                ops::status(&spec, StatusOpts { certs: true }, out).await?
+            } else {
+                return Err(miette::miette!(
+                    "`kurin status` needs -f <config> or --kubeconfig <file>"
+                ));
+            };
             if report.healthy {
                 Ok(())
             } else {
@@ -975,16 +1021,20 @@ async fn run(cli: Cli) -> Result<()> {
             AddWhat::Nodes {
                 file,
                 offline,
+                no_state_record,
                 quick: node_args,
             } => {
                 // With quick node arguments the config file is the desired
                 // state: append the nodes (comments preserved) and run the
                 // same add-nodes operation. `--no-save` merges in memory.
-                let spec = if node_args.is_empty() {
+                let mut spec = if node_args.is_empty() {
                     ops::load_config(&file)?
                 } else {
                     quick::append_nodes(&file, &node_args)?.spec
                 };
+                if no_state_record {
+                    spec.state_record = false;
+                }
                 run_op(
                     OpRequest {
                         settings: settings.clone(),
@@ -1001,7 +1051,10 @@ async fn run(cli: Cli) -> Result<()> {
             AddonWhat::List(args) => addon::list(&args).await,
             AddonWhat::Info(args) => addon::info(&args),
             AddonWhat::Install(args) => {
-                let change = addon::install(&args)?;
+                let mut change = addon::install(&args)?;
+                if args.no_state_record {
+                    change.scoped.state_record = false;
+                }
                 run_op(
                     OpRequest {
                         settings: settings.clone(),
@@ -1017,7 +1070,10 @@ async fn run(cli: Cli) -> Result<()> {
                 change.commit(&args.file)
             }
             AddonWhat::Upgrade(args) => {
-                let change = addon::upgrade(&args)?;
+                let mut change = addon::upgrade(&args)?;
+                if args.no_state_record {
+                    change.scoped.state_record = false;
+                }
                 run_op(
                     OpRequest {
                         settings: settings.clone(),
@@ -1031,7 +1087,10 @@ async fn run(cli: Cli) -> Result<()> {
                 change.commit(&args.file)
             }
             AddonWhat::Remove(args) => {
-                let change = addon::remove(&args)?;
+                let mut change = addon::remove(&args)?;
+                if args.no_state_record {
+                    change.scoped.state_record = false;
+                }
                 run_op(
                     OpRequest {
                         settings: settings.clone(),
@@ -1112,6 +1171,22 @@ async fn run(cli: Cli) -> Result<()> {
                 print!("{}", kurin_config::schema::schema_json(version.as_str())?);
                 Ok(())
             }
+            ConfigWhat::Sync {
+                file,
+                kubeconfig,
+                dry_run,
+            } => {
+                ops::config_sync(
+                    &ops::SyncOptions {
+                        file,
+                        kubeconfig,
+                        dry_run,
+                    },
+                    out,
+                )
+                .await?;
+                Ok(())
+            }
         },
         Commands::Create(args) => match args.what {
             CreateWhat::Config {
@@ -1153,6 +1228,7 @@ async fn run(cli: Cli) -> Result<()> {
                 dry_run,
                 check,
                 resume,
+                no_state_record,
                 quick: quick_args,
             } => {
                 if quick_args.is_empty() {
@@ -1162,7 +1238,10 @@ async fn run(cli: Cli) -> Result<()> {
                              (--name, --control-plane, --worker, …)"
                         ));
                     };
-                    let spec = ops::load_config(&file)?;
+                    let mut spec = ops::load_config(&file)?;
+                    if no_state_record {
+                        spec.state_record = false;
+                    }
                     return run_op(
                         OpRequest {
                             settings: settings.clone(),
@@ -1182,8 +1261,11 @@ async fn run(cli: Cli) -> Result<()> {
                     )
                     .await;
                 }
-                let config =
+                let mut config =
                     quick::build(file.as_deref(), &quick_args, SaveDefault::File, !dry_run)?;
+                if no_state_record {
+                    config.spec.state_record = false;
+                }
                 for warning in &config.warnings {
                     eprintln!("warn: {warning}");
                 }
@@ -1415,6 +1497,45 @@ async fn run_op(req: OpRequest, out: OutputOpts) -> Result<()> {
 /// `kurin import --from-cluster` (WP-73): one SSH session to a
 /// control-plane node, the state record, and a re-credentialed config.
 async fn run_import(args: ImportArgs, out: OutputOpts) -> Result<()> {
+    if let Some(kubeconfig) = args.kubeconfig {
+        let auth = match (&args.key, &args.password_env) {
+            (Some(path), None) => Some(SshAuth::PrivateKey {
+                key_path: path.clone(),
+                passphrase: None,
+            }),
+            (None, Some(env)) => Some(SshAuth::Password {
+                password: SecretRef::Env { env: env.clone() },
+            }),
+            (None, None) => None,
+            (Some(_), Some(_)) => {
+                return Err(miette::miette!(
+                    "pass at most one of --key PATH or --password-env NAME"
+                ))
+            }
+        };
+        ops::import_from_kubeconfig(
+            &ops::KubeconfigImportOptions {
+                kubeconfig,
+                name: args.name,
+                auth,
+                state_record: !args.no_state_record,
+                output: args.output,
+            },
+            out,
+        )
+        .await?;
+        return Ok(());
+    }
+    if !args.from_cluster {
+        return Err(miette::miette!(
+            "`kurin import` needs either --kubeconfig <FILE> or --from-cluster --host <IP>"
+        ));
+    }
+    let Some(host) = args.host else {
+        return Err(miette::miette!(
+            "`kurin import --from-cluster` needs --host <CP-IP>"
+        ));
+    };
     let auth = match (&args.key, &args.password_env) {
         (Some(path), None) => SshAuth::PrivateKey {
             key_path: path.clone(),
@@ -1425,8 +1546,9 @@ async fn run_import(args: ImportArgs, out: OutputOpts) -> Result<()> {
         },
         _ => {
             return Err(miette::miette!(
-                "`kurin import` needs exactly one of --key PATH or --password-env NAME"
-            ))
+                "`kurin import --from-cluster` needs exactly one of --key PATH \
+                 or --password-env NAME"
+            ));
         }
     };
     let known_hosts = match args.known_hosts {
@@ -1436,7 +1558,7 @@ async fn run_import(args: ImportArgs, out: OutputOpts) -> Result<()> {
     };
     ops::import(
         &ops::ImportOptions {
-            host: args.host,
+            host,
             user: args.user,
             port: args.port,
             auth,

@@ -86,6 +86,15 @@ pub struct ClusterConfig {
     /// Declarative addons keyed by addon name.
     #[serde(default)]
     pub addons: BTreeMap<String, AddonConfig>,
+    /// Whether kurin writes `kube-system/ConfigMap kurin-state` after mutating
+    /// operations (default `true`; set to `false` to avoid writing custom metadata
+    /// into `kube-system`).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub state_record: bool,
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
@@ -447,6 +456,7 @@ impl TryFrom<ClusterConfig> for ClusterSpec {
                 )
             })
             .collect();
+        spec.state_record = cfg.state_record;
         validate_storage_addons(&spec.addons)?;
         Ok(spec)
     }

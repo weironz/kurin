@@ -187,7 +187,11 @@ async fn the_second_control_plane_takes_over_when_the_first_is_unreachable() {
             roles: "control-plane".into(),
             internal_ip: "192.168.10.11".into(),
             container_runtime: "containerd://1.7.22".into(),
-            kernel_version: "6.8.0-45-generic".into()
+            kernel_version: "6.8.0-45-generic".into(),
+            os_image: None,
+            arch: None,
+            cpu_cores: None,
+            memory_mb: None,
         }
     );
     assert!(report.etcd_ok);

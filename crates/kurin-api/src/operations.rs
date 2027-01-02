@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::clusters::EphemeralSshBody;
 use crate::events;
 
 /// `POST /api/v1/clusters/{name}/operations` request body.
@@ -13,6 +14,8 @@ pub struct SubmitBody {
     pub params: Value,
     #[serde(default)]
     pub confirm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<EphemeralSshBody>,
 }
 
 /// Operation record view returned by submit/list/detail/cancel/retry endpoints.

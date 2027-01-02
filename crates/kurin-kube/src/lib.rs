@@ -54,6 +54,69 @@ pub use track::{
 };
 pub use tunnel::{install_crypto_provider, TunnelApi};
 
+/// Connect directly to a cluster using a kubeconfig YAML string (zero SSH).
+pub async fn connect_kubeconfig(yaml: &str) -> Result<Arc<dyn ClusterApi>> {
+    let api = TunnelApi::from_kubeconfig_yaml(yaml).await?;
+    Ok(Arc::new(api))
+}
+
+/// Connect directly to a cluster using a kubeconfig file on disk (zero SSH).
+pub async fn connect_kubeconfig_file(path: &std::path::Path) -> Result<Arc<dyn ClusterApi>> {
+    let yaml = std::fs::read_to_string(path)
+        .map_err(|e| miette::miette!("read kubeconfig {}: {e}", path.display()))?;
+    connect_kubeconfig(&yaml).await
+}
+
+/// Extract the active context's cluster name from a kubeconfig YAML and
+/// sanitize it into a valid kurin cluster name (`[a-z0-9-]`).
+pub fn kubeconfig_cluster_name(yaml: &str) -> Option<String> {
+    let kc = kube::config::Kubeconfig::from_yaml(yaml).ok()?;
+    let raw = kc
+        .current_context
+        .as_deref()
+        .and_then(|ctx_name| {
+            kc.contexts
+                .iter()
+                .find(|c| c.name == ctx_name)
+                .and_then(|c| c.context.as_ref())
+                .map(|c| c.cluster.as_str())
+        })
+        .or_else(|| kc.clusters.first().map(|c| c.name.as_str()))?;
+    let mut sanitized = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            sanitized.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !sanitized.is_empty() {
+            sanitized.push('-');
+            prev_dash = true;
+        }
+    }
+    let sanitized = sanitized.trim_matches('-').to_string();
+    if sanitized.is_empty() {
+        None
+    } else {
+        Some(sanitized)
+    }
+}
+
+/// Extract the non-secret API server URL from a kubeconfig YAML for UI display.
+pub fn kubeconfig_server_url(yaml: &str) -> Option<String> {
+    let kc = kube::config::Kubeconfig::from_yaml(yaml).ok()?;
+    let cluster_name = kc.current_context.as_deref().and_then(|ctx_name| {
+        kc.contexts
+            .iter()
+            .find(|c| c.name == ctx_name)
+            .and_then(|c| c.context.as_ref())
+            .map(|c| c.cluster.as_str())
+    });
+    let entry = cluster_name
+        .and_then(|name| kc.clusters.iter().find(|c| c.name == name))
+        .or_else(|| kc.clusters.first())?;
+    entry.cluster.as_ref()?.server.clone()
+}
+
 /// Namespace selector meaning "every namespace" (`kubectl -A`).
 pub const ALL_NAMESPACES: &str = "*";
 
@@ -527,5 +590,32 @@ users:
         // The selected backend addresses the node's kubectl.
         let out = connected.api.get_raw("/healthz").await.unwrap();
         assert!(out.contains("apiVersion: v1"), "{out}");
+    }
+
+    #[test]
+    fn kubeconfig_helpers_extract_and_sanitize_metadata() {
+        assert_eq!(
+            kubeconfig_cluster_name(ADMIN_CONF).as_deref(),
+            Some("kubernetes")
+        );
+        assert_eq!(
+            kubeconfig_server_url(ADMIN_CONF).as_deref(),
+            Some("https://10.0.0.10:6443")
+        );
+        let prod_kc = ADMIN_CONF.replace("kubernetes", "Prod_Cluster.01");
+        assert_eq!(
+            kubeconfig_cluster_name(&prod_kc).as_deref(),
+            Some("prod-cluster-01")
+        );
+        assert_eq!(kubeconfig_cluster_name("not: [valid: yaml"), None);
+        assert_eq!(kubeconfig_server_url("not: [valid: yaml"), None);
+    }
+
+    #[tokio::test]
+    async fn connect_kubeconfig_rejects_empty_or_invalid_yaml() {
+        assert!(connect_kubeconfig("not yaml at all").await.is_err());
+        assert!(connect_kubeconfig("apiVersion: v1\nkind: Config\n")
+            .await
+            .is_err());
     }
 }

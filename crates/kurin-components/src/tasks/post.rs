@@ -1110,6 +1110,7 @@ kind: Config
                 ..Default::default()
             },
             addons: Default::default(),
+            state_record: true,
             source: String::new(),
         }
     }
@@ -1264,6 +1265,7 @@ mod summary_tests {
                 ..Default::default()
             },
             addons: Default::default(),
+            state_record: true,
             source: String::new(),
         }
     }

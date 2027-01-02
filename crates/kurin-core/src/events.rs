@@ -946,6 +946,7 @@ pub fn cluster_secrets(cluster: &kurin_config::Cluster) -> Vec<String> {
                     push(passphrase);
                 }
             }
+            kurin_config::SshAuth::None => {}
         }
         if let Some(password) = &node.ssh.become_password {
             push(password);

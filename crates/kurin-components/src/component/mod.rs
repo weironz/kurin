@@ -445,6 +445,7 @@ fn bundle_spec() -> Cluster {
             ..Default::default()
         },
         addons: Default::default(),
+        state_record: true,
         source: String::new(),
     }
 }

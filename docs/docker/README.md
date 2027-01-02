@@ -186,6 +186,27 @@ volumes:
   kurin-data:
 ```
 
+## 宿主机 CLI + Docker 常驻 UI 协同建议
+
+**不要让宿主机 CLI 与 Docker 里的 `kurin serve` 共享挂载同一个 SQLite 数据卷**
+（容易触发容器 `root` 权限冲突、跨容器 WAL 锁隐患，且宿主机 `~/.ssh/...` 私钥
+路径在容器内不可见）。
+
+推荐采用 **零卷共享 + 最小权限** 协同模式：
+
+1. **宿主机 CLI 负责重权限部署**：在宿主机直接用独立二进制执行
+   `kurin create cluster`（SSH 私钥始终留在宿主机，不进容器）。如果集群规范
+   禁止向 `kube-system` 写入自定义 ConfigMap，可加 `--no-state-record`。
+2. **Docker UI 只存一份受限只读 `kubeconfig`**：按
+   [Web UI — 纳管已有集群](../getting-started/ui.md#纳管已有集群最小权限-kubeconfig-模式)
+   生成只读 ServiceAccount 的 `kubeconfig`，在容器 UI 中点击 **「纳管已有集群」**
+   接入。Docker 数据卷 `kurin-data` 只归 `kurin serve` 独占。
+3. **自动同步外部变更**：后续无论你在宿主机 CLI 上扩容/升级，还是直接在节点
+   执行 `kubeadm`/`kubectl`/`helm`，Docker UI 每 60 秒直接巡检原生 K8s API
+   都会自动发现最新状态与配置漂移，点击 **「同步集群现状到配置」** 即可一键对齐。
+4. **低频宿主机操作按需授权**：若偶尔需要在 UI 上直接扩容、升级或续签证书，
+   弹窗会要求临时填写一次 SSH 凭据，仅在内存使用、不写入 `kurin.db`。
+
 ## 构建与推送
 
 ```bash

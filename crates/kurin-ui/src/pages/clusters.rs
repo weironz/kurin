@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
-use kurin_api::{ClusterList, ClusterView};
+use kurin_api::{ClusterList, ClusterView, ImportKubeconfigBody, Imported};
 
-use crate::components::primitives::{Alert, EmptyState, Skeleton, Tag};
+use crate::components::primitives::{Alert, EmptyState, Modal, Skeleton, Tag};
 use crate::i18n::{t, t_vars, use_locale};
 use crate::platform::{api_fetch_json, now_epoch_ms, set_document_title, sleep_ms, HttpMethod};
 use crate::router::Route;
@@ -19,6 +19,24 @@ fn health_badge(health: &str) -> (&'static str, &'static str) {
     }
 }
 
+fn access_mode_label(mode: &str) -> &'static str {
+    match mode {
+        "kubeconfig" => "clusters.accessMode.kubeconfig",
+        "hybrid" => "clusters.accessMode.hybrid",
+        "ssh" => "clusters.accessMode.ssh",
+        _ => "clusters.accessMode.none",
+    }
+}
+
+fn access_mode_color(mode: &str) -> &'static str {
+    match mode {
+        "kubeconfig" => "green",
+        "hybrid" => "processing",
+        "ssh" => "default",
+        _ => "gold",
+    }
+}
+
 fn format_nodes_ratio(cluster: &ClusterView) -> String {
     match cluster.nodes_ready {
         None => "—".to_string(),
@@ -32,6 +50,172 @@ fn format_nodes_ratio(cluster: &ClusterView) -> String {
     }
 }
 
+fn drift_summary_text(cluster: &ClusterView) -> String {
+    let Some(drift) = cluster.drift.as_ref().filter(|d| d.has_drift) else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if let Some(vd) = &drift.version_drift {
+        parts.push(t_vars(
+            "clusterDetail.drift.version",
+            &[("configured", &vd.configured), ("observed", &vd.observed)],
+        ));
+    }
+    if !drift.unmanaged_nodes.is_empty() {
+        parts.push(t_vars(
+            "clusterDetail.drift.unmanaged",
+            &[("nodes", &drift.unmanaged_nodes.join(", "))],
+        ));
+    }
+    if !drift.missing_nodes.is_empty() {
+        parts.push(t_vars(
+            "clusterDetail.drift.missing",
+            &[("nodes", &drift.missing_nodes.join(", "))],
+        ));
+    }
+    parts.join("；")
+}
+
+#[component]
+fn AdoptClusterModal(open: bool, on_close: EventHandler<()>) -> Element {
+    let _locale = use_locale();
+    let nav = use_navigator();
+    let mut name = use_signal(String::new);
+    let mut kubeconfig = use_signal(String::new);
+    let mut state_record = use_signal(|| false);
+    let mut submitting = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+
+    let on_submit = move |_| {
+        if *submitting.read() {
+            return;
+        }
+        let yaml = kubeconfig.read().clone();
+        if yaml.trim().is_empty() {
+            error.set(Some(t("clusters.adopt.errorEmpty")));
+            return;
+        }
+        let raw_name = name.read().trim().to_string();
+        let req_name = (!raw_name.is_empty()).then_some(raw_name);
+        let write_state = *state_record.read();
+        submitting.set(true);
+        error.set(None);
+        spawn(async move {
+            let body = serde_json::to_value(ImportKubeconfigBody {
+                name: req_name,
+                kubeconfig: yaml,
+                state_record: write_state,
+            })
+            .unwrap_or_default();
+            match api_fetch_json::<Imported>(
+                HttpMethod::Post,
+                "/clusters/import-kubeconfig",
+                &[],
+                Some(&body),
+            )
+            .await
+            {
+                Ok(resp) => {
+                    name.set(String::new());
+                    kubeconfig.set(String::new());
+                    state_record.set(false);
+                    on_close.call(());
+                    nav.push(Route::ClusterDetailPage {
+                        name: resp.cluster.name,
+                    });
+                }
+                Err(err) => {
+                    error.set(Some(err.message));
+                }
+            }
+            submitting.set(false);
+        });
+    };
+
+    let is_submitting = *submitting.read();
+    let err_msg = error.read().clone();
+
+    rsx! {
+        Modal {
+            open,
+            large: true,
+            title: t("clusters.adopt.title"),
+            on_close,
+            footer: Some(rsx! {
+                button {
+                    class: "btn",
+                    r#type: "button",
+                    disabled: is_submitting,
+                    onclick: move |_| on_close.call(()),
+                    "{t(\"common.cancel\")}"
+                }
+                button {
+                    class: "btn btn-primary",
+                    r#type: "button",
+                    disabled: is_submitting,
+                    "data-testid": "adopt-cluster-submit",
+                    onclick: on_submit,
+                    if is_submitting {
+                        "{t(\"clusters.adopt.submitting\")}"
+                    } else {
+                        "{t(\"clusters.adopt.submit\")}"
+                    }
+                }
+            }),
+            div { class: "flex-col gap-sm", "data-testid": "adopt-cluster-modal",
+                p { class: "text-secondary", style: "margin: 0;",
+                    "{t(\"clusters.adopt.description\")}"
+                }
+                div { class: "form-item",
+                    label { class: "form-label", r#for: "adopt-cluster-name",
+                        "{t(\"clusters.adopt.name\")}"
+                    }
+                    input {
+                        id: "adopt-cluster-name",
+                        class: "input",
+                        r#type: "text",
+                        disabled: is_submitting,
+                        placeholder: "{t(\"clusters.adopt.namePlaceholder\")}",
+                        "data-testid": "adopt-cluster-name",
+                        value: "{name.read()}",
+                        oninput: move |ev| name.set(ev.value()),
+                    }
+                }
+                div { class: "form-item",
+                    label { class: "form-label form-required", r#for: "adopt-cluster-kubeconfig",
+                        "{t(\"clusters.adopt.kubeconfig\")}"
+                    }
+                    textarea {
+                        id: "adopt-cluster-kubeconfig",
+                        class: "textarea",
+                        rows: "9",
+                        disabled: is_submitting,
+                        placeholder: "{t(\"clusters.adopt.kubeconfigPlaceholder\")}",
+                        "data-testid": "adopt-cluster-kubeconfig",
+                        value: "{kubeconfig.read()}",
+                        oninput: move |ev| kubeconfig.set(ev.value()),
+                    }
+                }
+                label { class: "checkbox",
+                    input {
+                        r#type: "checkbox",
+                        disabled: is_submitting,
+                        checked: *state_record.read(),
+                        "data-testid": "adopt-cluster-state-record",
+                        onchange: move |ev| state_record.set(ev.checked()),
+                    }
+                    span { "{t(\"clusters.adopt.stateRecord\")}" }
+                }
+                if let Some(msg) = err_msg {
+                    div { "data-testid": "adopt-cluster-error",
+                        Alert { kind: "error".to_string(), message: msg }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn ClustersPage() -> Element {
     let locale = use_locale();
@@ -39,6 +223,7 @@ pub fn ClustersPage() -> Element {
     let mut loading = use_signal(|| true);
     let mut error = use_signal(|| None::<String>);
     let mut reload_tick = use_signal(|| 0u64);
+    let mut adopt_open = use_signal(|| false);
 
     use_effect(move || {
         let _ = locale;
@@ -85,11 +270,25 @@ pub fn ClustersPage() -> Element {
                     h2 { class: "page-title", "{t(\"page.clusters.title\")}" }
                     p { class: "page-description", "{t(\"page.clusters.description\")}" }
                 }
-                Link {
-                    class: "btn btn-primary",
-                    to: Route::NewClusterPage {},
-                    "{t(\"page.clusters.new\")}"
+                div { class: "flex items-center gap-sm flex-wrap",
+                    button {
+                        class: "btn",
+                        r#type: "button",
+                        "data-testid": "clusters-adopt-open",
+                        onclick: move |_| adopt_open.set(true),
+                        "{t(\"clusters.adopt\")}"
+                    }
+                    Link {
+                        class: "btn btn-primary",
+                        to: Route::NewClusterPage {},
+                        "{t(\"page.clusters.new\")}"
+                    }
                 }
+            }
+
+            AdoptClusterModal {
+                open: *adopt_open.read(),
+                on_close: move |_| adopt_open.set(false),
             }
 
             if is_loading {
@@ -133,10 +332,18 @@ pub fn ClustersPage() -> Element {
                                 title: t("clusters.empty.title"),
                                 description: Some(t("clusters.empty.description")),
                                 action: Some(rsx! {
-                                    Link {
-                                        class: "btn btn-primary",
-                                        to: Route::NewClusterPage {},
-                                        "{t(\"clusters.empty.create\")}"
+                                    div { class: "flex items-center gap-sm flex-wrap justify-center",
+                                        button {
+                                            class: "btn",
+                                            r#type: "button",
+                                            onclick: move |_| adopt_open.set(true),
+                                            "{t(\"clusters.adopt\")}"
+                                        }
+                                        Link {
+                                            class: "btn btn-primary",
+                                            to: Route::NewClusterPage {},
+                                            "{t(\"clusters.empty.create\")}"
+                                        }
                                     }
                                 }),
                             }
@@ -149,6 +356,7 @@ pub fn ClustersPage() -> Element {
                                 thead {
                                     tr {
                                         th { "{t(\"clusters.column.name\")}" }
+                                        th { "{t(\"clusters.column.accessMode\")}" }
                                         th { "{t(\"clusters.column.distribution\")}" }
                                         th { "{t(\"clusters.column.k8sVersion\")}" }
                                         th { "{t(\"clusters.column.nodes\")}" }
@@ -164,16 +372,29 @@ pub fn ClustersPage() -> Element {
                                             let (health_color, health_label_key) = health_badge(&cluster.health);
                                             let ratio = format_nodes_ratio(&cluster);
                                             let name = cluster.name.clone();
+                                            let mode = if cluster.access_mode.is_empty() {
+                                                "ssh"
+                                            } else {
+                                                cluster.access_mode.as_str()
+                                            };
                                             let dist = if cluster.distribution.is_empty() {
                                                 "—".to_string()
                                             } else {
                                                 cluster.distribution.clone()
                                             };
-                                            let k8s_ver = if cluster.kubernetes_version.is_empty() {
-                                                "—".to_string()
-                                            } else {
-                                                cluster.kubernetes_version.clone()
-                                            };
+                                            let k8s_ver = cluster
+                                                .observed_version
+                                                .clone()
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or_else(|| {
+                                                    if cluster.kubernetes_version.is_empty() {
+                                                        "—".to_string()
+                                                    } else {
+                                                        cluster.kubernetes_version.clone()
+                                                    }
+                                                });
+                                            let has_drift = cluster.drift.as_ref().is_some_and(|d| d.has_drift);
+                                            let drift_tip = drift_summary_text(&cluster);
                                             let cert_days = cluster.cert_min_days;
                                             let observed = cluster.observed_at.clone();
                                             let active_op = cluster.active_operation.clone().filter(|id| !id.is_empty());
@@ -186,13 +407,34 @@ pub fn ClustersPage() -> Element {
                                                         }
                                                     }
                                                     td {
+                                                        Tag {
+                                                            color: access_mode_color(mode).to_string(),
+                                                            "{t(access_mode_label(mode))}"
+                                                        }
+                                                    }
+                                                    td {
                                                         if dist == "—" {
                                                             "—"
                                                         } else {
                                                             Tag { "{dist}" }
                                                         }
                                                     }
-                                                    td { "{k8s_ver}" }
+                                                    td {
+                                                        div { class: "flex items-center gap-xs flex-wrap",
+                                                            span { "{k8s_ver}" }
+                                                            if has_drift {
+                                                                span {
+                                                                    class: "tooltip",
+                                                                    title: "{drift_tip}",
+                                                                    Tag {
+                                                                        color: "orange".to_string(),
+                                                                        "{t(\"clusters.drift.tag\")}"
+                                                                    }
+                                                                    span { class: "tooltip-text", "{drift_tip}" }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                     td { "{ratio}" }
                                                     td {
                                                         Tag {

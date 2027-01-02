@@ -101,27 +101,79 @@ pub struct Collection {
 
 #[async_trait]
 pub trait StatusProvider: Send + Sync {
-    /// Collect the core status of `spec`; `certs` is set only on the
-    /// (throttled) rounds that also probe certificate expiry.
-    async fn collect(&self, spec: &Cluster, certs: bool) -> Result<Collection>;
+    /// Collect the core status of `spec`; `kubeconfig` (when stored) is
+    /// preferred for direct API probing without SSH; `certs` is set only on
+    /// the (throttled) rounds that also probe certificate expiry.
+    async fn collect(
+        &self,
+        spec: &Cluster,
+        kubeconfig: Option<&str>,
+        certs: bool,
+    ) -> Result<Collection>;
 }
 
-/// The production provider: a fresh SSH session pool per collection and
-/// `kurin_components::status::collect`, which tries every control plane
-/// in config order before declaring the cluster unreachable.
+/// The production provider: prefers direct kubeconfig API access when stored
+/// (zero SSH required); otherwise opens an SSH session pool against control
+/// planes in config order.
 pub struct KurinStatusProvider;
 
 #[async_trait]
 impl StatusProvider for KurinStatusProvider {
-    async fn collect(&self, spec: &Cluster, certs: bool) -> Result<Collection> {
+    async fn collect(
+        &self,
+        spec: &Cluster,
+        kubeconfig: Option<&str>,
+        certs: bool,
+    ) -> Result<Collection> {
+        let cp_count = spec.control_plane().count();
+        if let Some(yaml) = kubeconfig.filter(|s| !s.trim().is_empty()) {
+            let api = kurin_kube::connect_kubeconfig(yaml).await?;
+            let mut report = kurin_components::status::collect_with_api(
+                api.as_ref(),
+                Some(spec.distribution),
+                Some(cp_count),
+            )
+            .await?;
+            let addons = {
+                let inv = kurin_components::live::discover_live_addons(api.as_ref()).await;
+                serde_json::to_string(&inv).ok()
+            };
+            // Only probe host-disk certificates when persistent SSH credentials exist.
+            if certs && spec.has_ssh_credentials() {
+                if let Ok(secrets) = spec.resolve_secrets() {
+                    if let Ok(pool) = kurin_ssh::SshSessionPool::from_cluster(spec, &secrets) {
+                        let pool = Arc::new(pool);
+                        let dyn_pool: Arc<dyn kurin_core::executor::SessionPool> = pool.clone();
+                        if let Ok(ssh_report) = kurin_components::status::collect(
+                            spec,
+                            &dyn_pool,
+                            StatusOpts { certs: true },
+                        )
+                        .await
+                        {
+                            report.cert_min_days = ssh_report.cert_min_days;
+                            report.cert_next_renewal = ssh_report.cert_next_renewal;
+                            report.healthy =
+                                report.healthy && report.cert_min_days.unwrap_or(i64::MAX) >= 0;
+                        }
+                        pool.close().await;
+                    }
+                }
+            }
+            return Ok(Collection { report, addons });
+        }
+
+        if !spec.has_ssh_credentials() {
+            return Err(miette::miette!(
+                "集群既未配置 kubeconfig，也未保存 SSH 凭据（ssh.auth.method = \"none\"），无法执行状态采集"
+            ));
+        }
+
         let secrets = spec.resolve_secrets()?;
         let pool = Arc::new(kurin_ssh::SshSessionPool::from_cluster(spec, &secrets)?);
         let dyn_pool: Arc<dyn kurin_core::executor::SessionPool> = pool.clone();
         let report = kurin_components::status::collect(spec, &dyn_pool, StatusOpts { certs }).await;
-        // The addon inventory rides the same connection: `kurin-state`
-        // is one ConfigMap read away from the status probe. An
-        // unreachable cluster fails the whole collection anyway; a
-        // cluster without the record simply has no addons yet.
+        // Reconcile optional kurin-state addons against live Helm releases.
         let addons = match kurin_ops::addon_inventory(spec).await {
             Ok(inventory) => serde_json::to_string(&inventory).ok(),
             Err(error) => {
@@ -402,10 +454,17 @@ impl Collector {
             .map_err(|e| miette::miette!("读取配置失败: {e}"))?
             .ok_or_else(|| miette::miette!("集群还没有配置，无法采集"))?;
         let spec = kurin_config::parse_str(std::path::Path::new("cluster.toml"), &revision.toml)?;
+        let kubeconfig = self
+            .inner
+            .store
+            .get_kubeconfig(name)
+            .map_err(|e| miette::miette!("读取 kubeconfig 失败: {e}"))?;
         let certs_due = self.cert_round_due(name);
         let collection = tokio::time::timeout(
             self.inner.settings.timeout,
-            self.inner.provider.collect(&spec, certs_due),
+            self.inner
+                .provider
+                .collect(&spec, kubeconfig.as_deref(), certs_due),
         )
         .await
         .map_err(|_| miette::miette!("采集超时（{:?}）", self.inner.settings.timeout))??;

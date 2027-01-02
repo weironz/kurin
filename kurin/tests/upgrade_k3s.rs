@@ -183,6 +183,7 @@ fn cluster(name: &str, cps: usize, workers: usize) -> Cluster {
         },
         addons: Default::default(),
         hardening: Default::default(),
+        state_record: true,
         source: String::new(),
     }
 }

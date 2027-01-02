@@ -22,6 +22,7 @@ kurin-artifact.workspace = true
 kurin-components.workspace = true
 kurin-config.workspace = true
 kurin-core.workspace = true
+kurin-kube.workspace = true
 kurin-ops.workspace = true
 kurin-ssh.workspace = true
 miette.workspace = true
@@ -32,6 +33,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["formatting", "parsing"] }
 tokio.workspace = true

@@ -117,9 +117,9 @@ docker logs kurin   # 复制一次性登录链接
 
 | 页面 | 功能 |
 |---|---|
-| 集群列表 `/` | 集群生命周期、节点数、健康摘要 |
+| 集群列表 `/` | 集群生命周期、接入方式、实时 K8s 版本、漂移标记、健康摘要、**纳管已有集群（Kubeconfig）** |
 | 新建集群 `/clusters/new` | 9 步向导：名称/发行版/节点/网络/CNI/HA/SSH/addon/确认 |
-| 集群详情 `/clusters/:name` | 节点、组件、资源、证书、危险区（加/删节点、销毁） |
+| 集群详情 `/clusters/:name` | 漂移横幅与一键同步、节点、配置（含 Kubeconfig 管理）、资源、证书、危险区（加/删节点、销毁） |
 | 操作 `/operations`、`/operations/:id` | 阶段×节点网格、实时日志、筛选/搜索/跟随/下载、取消与重试 |
 | Addon `/clusters/:name/addons` | 安装/升级/卸载、values 编辑、危险操作确认 |
 | 包 `/packages` | 导入/校验/推送/制作 base 包、升级预览与执行、证书续期、TOML 编辑 |
@@ -127,6 +127,119 @@ docker logs kurin   # 复制一次性登录链接
 
 操作在服务端执行：关闭浏览器不会中断安装，重新打开后从断点继续显示日志。
 服务重启后，进行中的操作标记为 `interrupted`，可在界面上重试（`retry_of`）。
+
+## 纳管已有集群（最小权限 Kubeconfig 模式）
+
+如果集群已经存在（无论是通过 `kurin` CLI、`kubeadm` 还是 `k3s` 部署），无需
+重新运行 `create`，也不必把节点的 root SSH 密码或私钥长期交给常驻的 Web UI。
+点击集群列表页右上角（或空态页）的 **「纳管已有集群」**，粘贴一份 Kubernetes
+`kubeconfig` 即可立即接入并开始每 60 秒的健康巡检。
+
+### 两级权限模型
+
+| 权限级别 | 适用场景 | 所需凭据 | 安全性 |
+|---|---|---|---|
+| **日常纳管与观测** | 导入已有集群、节点/Pod/etcd 健康巡检、配置漂移检测、Addon 发现 | 仅需一份 `kubeconfig`（推荐只读 ServiceAccount） | 无宿主机 SSH 权限，可做到 K8s 严格只读 |
+| **宿主机 OS 级变更** | 扩容节点、K8s 版本滚动升级、删节点/销毁集群、节点证书续签 | **单次临时 SSH 凭据**（弹窗填写） | 仅存在于内存，**不落盘、不写入 SQLite**，执行完毕即销毁（临时 PEM 私钥 `0600` 自动删除） |
+
+默认情况下，通过 `kubeconfig` 纳管的集群会自动写入 `state-record = false`
+和 `[ssh.auth] method = "none"`，做到**零集群内自定义 ConfigMap 写入**。如需后续
+变更操作继续写入 `kube-system/kurin-state`，可在弹窗中勾选对应选项。
+
+### 生成最小权限只读 Kubeconfig（示例）
+
+以下 RBAC 清单仅授予 `kurin serve` 所需的只读权限（`secrets` 权限为可选项，
+用于从 Helm Release Secret 发现已装 Addon；不授予时自动降级跳过）：
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kurin-viewer
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kurin-viewer
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["kubeadm-config", "kurin-state"]
+    verbs: ["get"]
+  # 可选：若希望自动发现 Helm 已装 Addon，保留以下规则；不需要可删除
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list"]
+  - nonResourceURLs: ["/version", "/healthz", "/healthz/etcd", "/readyz"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kurin-viewer
+subjects:
+  - kind: ServiceAccount
+    name: kurin-viewer
+    namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kurin-viewer
+```
+
+应用后生成对应的 kubeconfig（按需调整 Token 有效期）：
+
+```bash
+kubectl apply -f kurin-viewer-rbac.yaml
+TOKEN="$(kubectl -n kube-system create token kurin-viewer --duration=8760h)"
+SERVER="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+CA="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')"
+
+cat > kurin-viewer.kubeconfig <<EOF
+apiVersion: v1
+kind: Config
+clusters:
+- name: my-cluster
+  cluster:
+    server: ${SERVER}
+    certificate-authority-data: ${CA}
+contexts:
+- name: kurin-viewer@my-cluster
+  context:
+    cluster: my-cluster
+    user: kurin-viewer
+current-context: kurin-viewer@my-cluster
+users:
+- name: kurin-viewer
+  user:
+    token: ${TOKEN}
+EOF
+```
+
+将其粘贴进 UI 的 **「纳管已有集群」** 弹窗即可。后续如需更换或清除已保存的
+kubeconfig，可在集群详情页 **配置** 标签页点击 **「配置 / 更换 Kubeconfig」**
+（保存前会自动校验 `/version` 连通性）。
+
+## 配置漂移检测与一键同步
+
+`kurin` 不再盲信静态 `kube-system/kurin-state` 记录，而是以 **Kubernetes 原生 API
+实时状态** 为唯一事实源：
+
+- **自动检测带外变更**：即使有人绕过 UI（例如直接用宿主机 CLI、`kubeadm upgrade`、
+  `kubectl delete node` 或 `helm uninstall`）修改了集群，后台巡检也会自动发现：
+  - **版本漂移**：配置记录的 Kubernetes 版本 ≠ API Server `/version` 实测版本（列表页主显实测版本并附「漂移」标签）；
+  - **未纳管节点**：集群中已存在但本地配置未记录的节点（节点列表直接展示其 `InternalIP`）；
+  - **缺失节点**：本地配置已声明的 `control-plane`/`worker` 节点在集群中已不存在（`lb` 与 `registry` 节点不会误报）。
+- **一键同步回配置**：在集群详情页顶部的黄色漂移横幅点击 **「同步集群现状到配置」**，
+  服务端会调用 `toml_edit` 生成新配置修订（完整保留注释、SSH 凭据、Addon、Registry
+  配置与 `lb`/`registry` 节点），与当前真实集群重新对齐。
 
 ## 数据与状态
 

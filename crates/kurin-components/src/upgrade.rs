@@ -1823,6 +1823,7 @@ mod tests {
             },
             addons: Default::default(),
             hardening: Default::default(),
+            state_record: true,
             source: String::new(),
         }
     }

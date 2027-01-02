@@ -40,6 +40,85 @@ pub struct ImportOptions {
     pub output: Option<PathBuf>,
 }
 
+/// `kurin import --kubeconfig` parameters (zero SSH).
+#[derive(Debug, Clone)]
+pub struct KubeconfigImportOptions {
+    pub kubeconfig: PathBuf,
+    pub name: Option<String>,
+    pub auth: Option<SshAuth>,
+    pub state_record: bool,
+    pub output: Option<PathBuf>,
+}
+
+/// Reconstruct a `v1alpha2` cluster configuration directly from a live cluster
+/// through a kubeconfig file (zero SSH required).
+pub async fn import_from_kubeconfig(
+    opts: &KubeconfigImportOptions,
+    out: OutputOpts,
+) -> Result<ImportReport> {
+    if out.json_enabled() && opts.output.is_none() {
+        return Err(miette::miette!(
+            "`import --json` needs -o FILE: the reconstructed config would corrupt \
+             the JSON report on stdout"
+        ));
+    }
+    let yaml = std::fs::read_to_string(&opts.kubeconfig)
+        .map_err(|e| miette::miette!("read kubeconfig {}: {e}", opts.kubeconfig.display()))?;
+    let api = kurin_kube::connect_kubeconfig(&yaml).await?;
+    let live = kurin_components::live::inspect_live(api.as_ref()).await?;
+    let cluster_name = opts
+        .name
+        .clone()
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| kurin_kube::kubeconfig_cluster_name(&yaml))
+        .unwrap_or_else(|| "imported".to_string());
+    let document = kurin_components::live::render_discovered_toml(
+        &cluster_name,
+        &live,
+        opts.auth.as_ref(),
+        opts.state_record,
+    );
+    let mut report = ImportReport {
+        cluster: cluster_name,
+        distribution: match live.distribution {
+            kurin_config::Distribution::K3s => "k3s".to_string(),
+            kurin_config::Distribution::K8s => "kubeadm".to_string(),
+        },
+        kubernetes_version: live.kubernetes_version,
+        nodes: live
+            .nodes
+            .iter()
+            .map(|n| kurin_components::import::ImportedNode {
+                name: n.name.clone(),
+                role: match n.role {
+                    kurin_config::NodeRole::ControlPlane => "control-plane".to_string(),
+                    kurin_config::NodeRole::Lb => "lb".to_string(),
+                    kurin_config::NodeRole::Registry => "registry".to_string(),
+                    kurin_config::NodeRole::Worker => "worker".to_string(),
+                },
+                address: n.address.clone(),
+            })
+            .collect(),
+        output: None,
+    };
+    match &opts.output {
+        Some(path) => {
+            write_local_file(path, document.as_bytes(), 0o600)?;
+            report.output = Some(path.display().to_string());
+        }
+        None => print!("{document}"),
+    }
+    if out.json_enabled() {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| miette::miette!("{e}"))?
+        );
+    } else {
+        render(&report);
+    }
+    Ok(report)
+}
+
 /// `kurin import`: connect to the host, reconstruct the config, write it.
 pub async fn import(opts: &ImportOptions, out: OutputOpts) -> Result<ImportReport> {
     reject_json_without_output(opts, out)?;
@@ -140,6 +219,9 @@ fn resolve_auth(auth: &SshAuth) -> Result<ResolvedAuth> {
                 .map(|secret| resolve(secret, "ssh.auth.passphrase"))
                 .transpose()?,
         }),
+        SshAuth::None => Err(miette::miette!(
+            "SSH import requires --key or --password-env (method = \"none\" cannot open SSH)"
+        )),
     }
 }
 

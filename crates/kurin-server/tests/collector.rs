@@ -97,7 +97,12 @@ impl FakeProvider {
 
 #[async_trait]
 impl StatusProvider for FakeProvider {
-    async fn collect(&self, spec: &Cluster, certs: bool) -> Result<Collection> {
+    async fn collect(
+        &self,
+        spec: &Cluster,
+        _kubeconfig: Option<&str>,
+        certs: bool,
+    ) -> Result<Collection> {
         self.calls.lock().unwrap().push((spec.name.clone(), certs));
         let behavior = self.behaviors.lock().unwrap().pop_front();
         let entered = self
@@ -158,6 +163,10 @@ fn report(healthy: bool, cert_min_days: Option<i64>) -> StatusReport {
                 internal_ip: "192.168.10.11".into(),
                 container_runtime: "containerd://1.7.22".into(),
                 kernel_version: "6.8.0-45-generic".into(),
+                os_image: None,
+                arch: None,
+                cpu_cores: None,
+                memory_mb: None,
             },
             NodeStatus {
                 name: "worker01".into(),
@@ -167,6 +176,10 @@ fn report(healthy: bool, cert_min_days: Option<i64>) -> StatusReport {
                 internal_ip: "192.168.10.21".into(),
                 container_runtime: "containerd://1.7.22".into(),
                 kernel_version: "6.8.0-45-generic".into(),
+                os_image: None,
+                arch: None,
+                cpu_cores: None,
+                memory_mb: None,
             },
         ],
         pods_not_running: if healthy {

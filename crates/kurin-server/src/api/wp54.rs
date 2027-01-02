@@ -550,6 +550,7 @@ pub(crate) async fn probe_nodes(
         registry: Default::default(),
         packages: Default::default(),
         addons: BTreeMap::new(),
+        state_record: true,
         source: String::new(),
     };
 
@@ -848,6 +849,7 @@ async fn submit_addon_op(
         }),
         actor: "api".to_string(),
         retry_of: None,
+        ephemeral_ssh: None,
     })?;
     Ok((
         StatusCode::ACCEPTED,
@@ -921,6 +923,7 @@ pub(crate) async fn cluster_plan(
         params: serde_json::json!({ "check": query.check.unwrap_or(false) }),
         actor: "api".into(),
         retry_of: None,
+        ephemeral_ssh: None,
     })?;
     Ok((
         StatusCode::ACCEPTED,
@@ -1095,6 +1098,7 @@ fn submit_package_operation(
         params,
         actor: "api".into(),
         retry_of: None,
+        ephemeral_ssh: None,
     })?;
     Ok((
         StatusCode::ACCEPTED,

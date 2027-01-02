@@ -33,6 +33,8 @@ pub struct OpContext {
     pub cancel: CancellationToken,
     /// Held for the whole run; dropped (released) when the context drops.
     pub lock: Option<ClusterLockGuard>,
+    /// One-shot SSH credentials passed in memory for kubeconfig-only clusters.
+    pub ephemeral_ssh: Option<kurin_api::EphemeralSshBody>,
 }
 
 /// Terminal outcome of one backend invocation.
@@ -140,9 +142,24 @@ impl KurinBackend {
     }
 
     async fn run_inner(&self, ctx: OpContext) -> miette::Result<(OperationState, Option<Value>)> {
-        let spec = self
+        let mut spec = self
             .load_spec(&ctx.cluster)
             .map_err(|e| miette::miette!("{e}"))?;
+        let mut _temp_key: Option<tempfile::NamedTempFile> = None;
+        if let Some(ssh) = ctx.ephemeral_ssh.as_ref() {
+            _temp_key = apply_ephemeral_ssh(&mut spec, ssh).map_err(|e| miette::miette!("{e}"))?;
+        }
+        let is_package_op = matches!(
+            ctx.kind.as_str(),
+            "package-verify" | "package-push" | "package-create-base"
+        );
+        let is_offline_plan =
+            ctx.kind == "plan" && ctx.params.get("check").and_then(Value::as_bool) != Some(true);
+        if !is_package_op && !is_offline_plan && !spec.has_ssh_credentials() {
+            return Err(miette::miette!(
+                "当前集群仅配置了 kubeconfig（未保存 SSH 凭据）；执行宿主机操作请在本次提交中提供临时 SSH 凭据"
+            ));
+        }
         let seed = RunSeed::new(
             ctx.op_id.clone(),
             Arc::clone(&ctx.bus),
@@ -220,6 +237,93 @@ impl KurinBackend {
         kurin_ops::execute(prepared, plan).await?;
         Ok((OperationState::Succeeded, None))
     }
+}
+
+fn apply_ephemeral_ssh(
+    spec: &mut Cluster,
+    ssh: &kurin_api::EphemeralSshBody,
+) -> Result<Option<tempfile::NamedTempFile>, String> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+
+    let user = ssh.user.trim();
+    if user.is_empty() {
+        return Err("临时 SSH 用户名不能为空".to_string());
+    }
+    let port = if ssh.port == 0 { 22 } else { ssh.port };
+    let mut temp_key: Option<tempfile::NamedTempFile> = None;
+    let auth = match ssh.method.as_str() {
+        "password" => {
+            let pw = ssh
+                .password
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "密码认证需要提供 password".to_string())?;
+            kurin_config::SshAuth::Password {
+                password: kurin_config::SecretRef::Literal(pw.to_string()),
+            }
+        }
+        "private_key" => {
+            let raw = ssh
+                .private_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "私钥认证需要提供 private_key".to_string())?;
+            let key_path = if raw.contains("-----BEGIN") {
+                let mut file = tempfile::Builder::new()
+                    .prefix("kurin-key-")
+                    .tempfile()
+                    .map_err(|e| format!("创建临时私钥文件失败：{e}"))?;
+                file.write_all(raw.as_bytes())
+                    .map_err(|e| format!("写入临时私钥失败：{e}"))?;
+                if !raw.ends_with('\n') {
+                    file.write_all(b"\n")
+                        .map_err(|e| format!("写入临时私钥失败：{e}"))?;
+                }
+                file.flush().map_err(|e| format!("刷新临时私钥失败：{e}"))?;
+                std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| format!("设置临时私钥权限失败：{e}"))?;
+                let path = file.path().to_path_buf();
+                temp_key = Some(file);
+                path
+            } else {
+                PathBuf::from(raw)
+            };
+            let passphrase = ssh
+                .passphrase
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| kurin_config::SecretRef::Literal(s.to_string()));
+            kurin_config::SshAuth::PrivateKey {
+                key_path,
+                passphrase,
+            }
+        }
+        other => return Err(format!("不支持的临时 SSH 认证方式：{other}")),
+    };
+    let become_password = ssh
+        .become_password
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|s| kurin_config::SecretRef::Literal(s.to_string()));
+
+    spec.ssh.user = user.to_string();
+    spec.ssh.port = port;
+    spec.ssh.auth = Some(auth.clone());
+    if become_password.is_some() {
+        spec.ssh.become_password = become_password.clone();
+    }
+    for node in &mut spec.nodes {
+        node.ssh.user = user.to_string();
+        node.ssh.port = port;
+        node.ssh.auth = auth.clone();
+        if become_password.is_some() {
+            node.ssh.become_password = become_password.clone();
+        }
+    }
+    Ok(temp_key)
 }
 
 /// The precheck report as the operation's `result` payload: one row per

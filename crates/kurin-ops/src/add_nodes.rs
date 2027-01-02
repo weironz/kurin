@@ -22,20 +22,26 @@ use crate::{Params, Prepared};
 
 /// Version new nodes must install.
 ///
-/// The `kurin-state` record wins; `probed` (the live `/version`
-/// `gitVersion`) is the fallback for clusters installed before WP-19.
+/// The live `/version` probe (`probed`) wins; `kurin-state` is only the
+/// fallback when `/version` could not be probed.
 /// Returns the version without the leading `v` (`1.33.2`).
 pub fn running_version(
     state: Option<&crate::ClusterStateRecord>,
     probed: Option<&str>,
 ) -> Option<String> {
-    state
-        .and_then(|record| record.kubernetes_version())
-        .map(|version| version.to_string())
+    probed
+        .map(|version| {
+            let trimmed = version.trim().trim_start_matches('v');
+            match trimmed.split_once(['+', '-']) {
+                Some((base, _)) if !base.is_empty() => base.to_string(),
+                _ => trimmed.to_string(),
+            }
+        })
+        .filter(|version| !version.is_empty())
         .or_else(|| {
-            probed
-                .map(|version| version.trim().trim_start_matches('v').to_string())
-                .filter(|version| !version.is_empty())
+            state
+                .and_then(|record| record.kubernetes_version())
+                .map(|version| version.to_string())
         })
 }
 
@@ -78,37 +84,39 @@ pub(crate) async fn prepare(
         // refresh the token + certificate key.
         let init = s.exec("test -f /etc/kubernetes/admin.conf").await?;
         if init.ok() {
-            // Version threading: the cluster's own `kurin-state` record is
-            // authoritative (ADR-09); only clusters without one fall back to
-            // probing `/version`.
+            // Always probe live `/version` first so out-of-band upgrades never
+            // get masked by a stale `kurin-state` record.
+            let version_out = s
+                .exec(
+                    "kubectl --kubeconfig /etc/kubernetes/admin.conf get --raw /version 2>/dev/null",
+                )
+                .await?;
+            let probed = serde_json::from_str::<serde_json::Value>(&version_out.stdout)
+                .ok()
+                .and_then(|v| {
+                    v.get("gitVersion")
+                        .and_then(|g| g.as_str())
+                        .map(str::to_string)
+                });
             let api = kurin_kube::SessionKubectl::new(s.as_ref(), spec.distribution.into());
             let state = match crate::read_state(&api).await {
                 Ok(state) => state,
                 Err(e) => {
-                    tracing::warn!("[add-nodes] kurin-state unreadable ({e}); probing /version");
+                    tracing::warn!("[add-nodes] kurin-state unreadable ({e})");
                     None
                 }
             };
-            let probed = if state
-                .as_ref()
-                .and_then(|r| r.kubernetes_version())
-                .is_none()
-            {
-                let version_out = s
-                    .exec(
-                        "kubectl --kubeconfig /etc/kubernetes/admin.conf get --raw /version 2>/dev/null",
-                    )
-                    .await?;
-                serde_json::from_str::<serde_json::Value>(&version_out.stdout)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("gitVersion")
-                            .and_then(|g| g.as_str())
-                            .map(str::to_string)
-                    })
-            } else {
-                None
-            };
+            if let (Some(live_ver), Some(rec_ver)) = (
+                running_version(None, probed.as_deref()),
+                state.as_ref().and_then(|r| r.kubernetes_version()),
+            ) {
+                if live_ver != rec_ver.to_string() {
+                    tracing::warn!(
+                        "[add-nodes] version drift detected: live /version is v{live_ver}, \
+                         kurin-state recorded v{rec_ver}; using live v{live_ver}"
+                    );
+                }
+            }
             if let Some(server) = running_version(state.as_ref(), probed.as_deref()) {
                 let embedded = kurin_artifact::version::KUBERNETES_VERSION;
                 if server != embedded {
