@@ -209,9 +209,11 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   -t willdockerhub/kurin:0.6.1 --push .
 ```
 
-构建依赖：Docker、能访问 crates.io / npm registry / Docker Hub 的网络。
-前端在 `web` 阶段用 pnpm 构建，Rust 在 `build` 阶段以
-`--features ui` 编译，`web/dist` 被 rust-embed 打进二进制。
+构建依赖：Docker、能访问 crates.io / Docker Hub（及 Debian apt 源）的网络。
+`Dockerfile` 为纯 Rust 单构建阶段（`rust:1-bookworm`，无 Node 阶段）：安装 `binaryen`、添加
+`wasm32-unknown-unknown` target 与匹配的 `wasm-bindgen-cli`，运行 `./scripts/build-ui.sh`
+将纯 Rust Dioxus 0.7 前端打包为 `crates/kurin-ui/dist/*.gz`，再以 `--features ui` 编译，
+由 `rust-embed` 打进单一二进制。
 
 ## 安全提示
 

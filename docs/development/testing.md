@@ -13,7 +13,7 @@ just check
 - `cargo clippy -p kurin --features ui -- -D warnings`
 - `cargo test --workspace`
 
-`clippy-ui` 需要 `web/dist`；先 `just web-build`。
+`clippy-ui` 需要 `crates/kurin-ui/dist`；先运行 `just web-build`（或 `./scripts/build-ui.sh`）。
 
 CI 的快速门禁：`just ci-gate`（`check` + `tier0`）。
 
@@ -35,17 +35,19 @@ cargo insta test --accept
 
 提交前审查快照 diff，确认只有预期变化。
 
-## Web 测试
+## UI 测试（纯 Rust Dioxus）
 
 ```bash
-pnpm --dir web test          # Vitest
-pnpm --dir web test:e2e      # Playwright（mock 后端）
-pnpm --dir web test:e2e:real # Playwright（真实 kurin serve + 集群）
+cargo test -p kurin-ui -p kurin-api                  # UI 逻辑 / schema 表单 / 日志模型 / DTO 单测
+cargo test -p kurin-server --test wire_compat        # 事件信封与 PlanView 跨 crate 无损往返校验
+cargo clippy -p kurin-ui --target wasm32-unknown-unknown --features web -- -D warnings
+just desktop-check                                   # dioxus-desktop 目标 clippy
 ```
 
-真实 e2e 需要 `KURIN_E2E_URL` 等环境变量，见 `web/e2e/README.md`。
-场景：9 步向导创建、加/删 worker、销毁、创建中关浏览器、服务重启
-interrupted→retry、CLI 抢锁、密码明文扫描。
+说明：
+- `crates/kurin-ui` 单测覆盖中英文 596 键与占位符对齐、8 个内置 `addons/*/values.schema.json` 解析、9 步向导门控/DTO、进度网格乱序防护与 10 万行日志模型性能；
+- 默认 `cargo test --workspace` 不需要 WebKitGTK，亦无需 Node.js / pnpm；
+- 端到端页面验收可直接构建并启动 `kurin serve --features ui`（或 `just web-build && cargo run -p kurin --features ui -- serve`），通过浏览器访问启动日志打印的一次性 `#token=` 链接验证登录、语言切换、集群列表/向导/详情（含 TOML 编辑器）与操作日志流。
 
 ## e2e tiers（multipass）
 

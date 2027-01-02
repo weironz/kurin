@@ -76,15 +76,17 @@ crates/
                      addon 引擎 + 内置 addon 目录
   kurin-ops/         操作：create / add-nodes / delete-node / delete-cluster / upgrade / certs /
                      status / precheck / addon / package / etcd；集群状态记录
-  kurin-server/      Web 服务（feature 门控由 bin 决定）
+  kurin-api/         纯 serde 线协议 DTO 与事件/计划类型（无 OS 依赖，供 server 与 UI 共享）
+  kurin-server/      Web 服务（feature 门控由 bin 决定；rust-embed 嵌入 crates/kurin-ui/dist/*.gz）
+  kurin-ui/          纯 Rust Dioxus 0.7 跨端 UI（--features web 为 WASM，--features desktop 为原生 WebView）
 kurin/               bin 包（包名保持 `kurin`，release 配方不变）：clap、快速创建参数、终端渲染
-web/                 前端工程
 ```
 
 依赖方向（只允许向左依赖）：
 
 ```text
 kurin-config ← kurin-core ← {kurin-ssh, kurin-artifact, kurin-kube} ← kurin-components ← kurin-ops ← kurin-server ← kurin(bin)
+kurin-api ← {kurin-server, kurin-ui}
 ```
 
 - bin 成为独立包，`kurin-server` 不再与 bin 形成循环，因此 UI 文档 §4.1 中“server 只能作为 feature 模块”的限制解除（UI 文档已同步更新）。

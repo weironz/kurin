@@ -26,11 +26,11 @@
 
 | 问题 | 决定 |
 |---|---|
-| 一体还是分离？ | **开发上分离、交付上一体。** 同仓库新增独立前端工程 `web/`（React SPA），构建产物 gzip 后经 `rust-embed` 嵌入 `kurin` 二进制，`kurin serve` 一条命令起服务。v1 **不**支持也不测试前后端分离部署，但 API 全部走同源相对路径 `/api/v1`，日后需要时零改动即可拆。 |
-| 前端栈 | React + TypeScript + Vite，**Ant Design 5**，TanStack Query，React Router，CodeMirror 6（TOML 编辑），**@rjsf/antd**（JSON Schema → 表单，用于 addon 参数），**@tanstack/react-virtual**（日志虚拟滚动）。不用 Monaco、React Flow、xterm.js、Redux、Tailwind。 |
-| 后端栈 | **axum**（复用现有 tokio）、**SSE** 推送进度、**rusqlite（bundled）** 单文件 SQLite、**ts-rs** 从 Rust DTO 生成 TS 类型。 |
-| 代码放哪 | 独立 crate `crates/kurin-server`，由 bin 包 `kurin` 的 Cargo feature `ui` 引入（workspace 拆分后不再有包循环，见 §4.1）。 |
-| 构建影响 | 默认 `cargo build` / `cargo test` / `just check` **不需要 Node**、行为不变；只有 `--features ui`（发布构建）才需要 `web/dist`。 |
+| 一体还是分离？ | **单语言共享协议、交付上一体。**（v1.2）同仓库纯 Rust UI crate `crates/kurin-ui`（Dioxus 0.7），Web WASM 构建产物仅保留 `.gz` 后经 `rust-embed` 嵌入 `kurin` 二进制，`kurin serve` 一条命令起服务；同一套代码同时支持可选 `--features desktop` 原生桌面客户端。API 走 `/api/v1`，Web 端同源相对路径、桌面端可配置服务地址。 |
+| 前端栈 | （v1.2）**Dioxus 0.7**（纯 Rust，Web WASM + Desktop WebView），内嵌 Ant Design 风格 `assets/app.css`，纯 Rust 递归 JSON Schema 表单（Draft 2020-12），行号同步 TOML 编辑器（UTF-8/CJK 诊断定位），基于 `MountedData` 滚动偏移的自研 10 万行虚拟滚动日志控制台。无 Node.js / pnpm / React / npm 依赖。 |
+| 后端栈 | **axum**（复用现有 tokio）、**SSE** 推送进度、**rusqlite（bundled）** 单文件 SQLite、**`crates/kurin-api`** 纯 `serde` 前后端共享 DTO（v1.2 移除 `ts-rs`）。 |
+| 代码放哪 | 共享协议 `crates/kurin-api` + 后端 `crates/kurin-server` + 跨端 UI `crates/kurin-ui`；`kurin` bin 通过 Cargo feature `ui` 引入 `kurin-server`（见 §4.1）。 |
+| 构建影响 | 默认 `cargo build` / `cargo test` / `just check` 不需要 WASM 工具链或 WebKitGTK；`--features ui`（发布构建）只需 `wasm32-unknown-unknown` + `wasm-bindgen-cli`（及可选 `binaryen`）；桌面端 `--features desktop` 需系统 GTK 3 / WebKit2GTK 4.1 / `libxdo-dev`。 |
 | 执行模型 | 进程内 tokio 后台任务 + SQLite 持久化 Operation 与事件；中断后**靠 kurin 已有的幂等任务重跑恢复**，不另建复杂核对状态机。 |
 | 安全基线 | 默认只监听 `127.0.0.1`；**永远需要访问令牌**（防 CSRF / DNS rebinding）；远程访问首推 `ssh -L` 端口转发；非回环地址必须 TLS 或显式 `--allow-insecure-http`。 |
 | 先做什么 | **核心改造先行（无 UI）**：见 architecture/02 与 06-dev-plan 的 P0/P1（共享操作层、RunContext、事件 v2 与流式日志、可取消、跨进程集群锁）。这些不做，UI 做不对。 |
@@ -146,15 +146,17 @@ workspace 拆分（architecture/02 §3.1，ADR-01）之后，bin 是独立的 `k
 
 ```text
 crates/
+  kurin-api/        # 纯 serde 共享 DTO 与事件/计划类型（WASM 安全，无 OS 依赖）
   kurin-ops/        # CLI 与 Web 共用的操作层（原 §6.1 的 ops/）
-  kurin-server/     # axum 路由、auth、store、runner、collector、sse、assets、dto
+  kurin-server/     # axum 路由、auth、store、runner、collector、sse、assets
+  kurin-ui/         # Dioxus 0.7 跨端 UI（--features web / --features desktop，default = []）
+    assets/app.css  # 内嵌样式表（include_str!）
+    src/i18n/       # 596 键中英文词典与运行时切换
+    src/platform/   # wasm (fetch/EventSource) 与 native (reqwest/tokio SSE) 适配
+    src/wizard/     # 9 步创建向导与 Draft 2020-12 递归 Schema 表单
+    src/operation/  # 进度网格、资源表、10 万行虚拟滚动日志控制台
+    src/pages/      # 各路由页面
 kurin/              # bin：clap；feature "ui" 打开时依赖 kurin-server 并多出 `serve` 子命令
-web/                # 独立前端工程
-  package.json  pnpm-lock.yaml  vite.config.ts
-  src/
-    api/generated/  # ts-rs 产物，入库，CI 校验无漂移
-    api/            # fetch 封装、SSE 客户端
-    pages/  components/  features/
 ```
 
 ### 4.2 Cargo feature
@@ -163,39 +165,40 @@ web/                # 独立前端工程
 # kurin/Cargo.toml（bin 包，示意）
 [features]
 default = []
-ui = ["dep:kurin-server"]
+ui = ["dep:kurin-server", "kurin-server/embed-ui"]
 ```
 
-- `cargo build` / `cargo test --workspace` / `just check`：与今天完全一致，不需要 Node。`kurin-server` 自身的单测用一个占位 `web/dist` 运行（`assets` 模块在 `cfg(test)` 下不嵌入）。
-- `cargo build -p kurin --features ui`：`kurin-server` 的 `build.rs` 检查 `web/dist/index.html.gz` 是否存在，缺失时报清晰错误（“先运行 `just web-build`”），而不是让 `rust-embed` 报晦涩的错。
-- `just check` 增加 `cargo clippy -p kurin --features ui`（CI 中先 `just web-build`）。
+- `cargo build` / `cargo test --workspace`：无需 WASM 工具链或 WebKitGTK（`kurin-ui` 默认 `default = []`）。
+- `cargo build -p kurin --features ui`：`kurin-server` 的 `build.rs` 检查 `crates/kurin-ui/dist/index.html.gz` 是否存在，缺失时报清晰错误（“先运行 `just web-build`”），而不是让 `rust-embed` 报晦涩的错。
+- `just check` 包含 `cargo clippy -p kurin --features ui -- -D warnings`（需先 `just web-build`）。
+- `cargo build --release -p kurin-ui --features desktop`：可选原生桌面端目标。
 
-### 4.3 just 配方（新增）
+### 4.3 just 配方（v1.2 更新）
 
 | 配方 | 作用 |
 |---|---|
-| `web-install` | `pnpm --dir web install --frozen-lockfile` |
-| `web-build` | `pnpm --dir web build`，产物仅保留 `.gz`（构建后脚本压缩并删除原文件） |
-| `web-dev` | Vite 开发服务器，`/api` 代理到 `127.0.0.1:7080` |
-| `serve-dev` | `cargo run --features ui -- serve --dev`（`--dev` 时静态资源从磁盘读，不嵌入） |
-| `ts-bindings` | `cargo test --features ui export_bindings` 生成 `web/src/api/generated/` |
-| `release-musl` | 在现有步骤前加 `just web-build`，两个架构都加 `--features ui` |
+| `web-build` | 运行 `./scripts/build-ui.sh`（`wasm-release` + `wasm-bindgen` + `wasm-opt` + hash + `gzip -9 -n`），产物写入 `crates/kurin-ui/dist/`（仅 `.gz`） |
+| `desktop-check` | `cargo clippy -p kurin-ui --features desktop --all-targets -- -D warnings` |
+| `desktop-build` | `cargo build --release -p kurin-ui --features desktop` |
+| `release-musl` | 先执行 `just web-build`，再为 `x86_64` 与 `aarch64` musl 目标构建带 `--features ui` 的静态单二进制 |
 
-发布产物保持现在的四个文件（两架构 tar.gz + sha256），**只是里面的二进制多了 `serve`**。不额外发布“纯 CLI”变体；需要的人可以 `cargo build --release` 自行构建。
+发布产物保持四个文件（两架构 tar.gz + sha256），**只是里面的二进制多了 `serve`**。不额外发布“纯 CLI”变体；需要的人可以 `cargo build --release` 自行构建。
 
 ---
 
 ## 5. 技术栈与理由
 
-### 5.1 前端
+### 5.1 前端（v1.2 纯 Rust 方案）
 
 | 选择 | 理由 | 被替代方案 |
 |---|---|---|
-| **React 19 + TypeScript + Vite** | 生态最大，运维控制台所需的表格/表单/虚拟列表都有成熟实现；Vite 产物是纯静态文件 | HTMX + MiniJinja（见 §5.3） |
-| **Ant Design 5** | 节点列表的 `Form.List` 可编辑表格、`Steps` 向导、`Table` 筛选排序、`Descriptions`、`Result`、内置 `zh_CN` 语言包——一个运维面板 80% 的组件开箱即用；kubekey 用户群以中文为主 | shadcn/ui + Tailwind：要自己组装表格与表单，并多一套 CSS 工具链 |
-| **TanStack Query** | 服务端状态缓存、轮询（总览页 15s 刷新快照）、mutation 状态 | Redux：不需要 |
-| **React Router** | 列表 / 详情 / 操作页路由；用 hash 或 history 均可，服务端对非 `/api` 路径回退 `index.html` | — |
-| **CodeMirror 6** + `@codemirror/legacy-modes` TOML | 体积小；lint 接口直接显示服务端返回的诊断 span | Monaco：体积数 MB |
+| **Dioxus 0.7**（`--features web` / `--features desktop`） | 纯 Rust 组件与响应式信号（`use_signal`/`use_effect`），Web 端渲染真实浏览器 DOM，同时预留原生 WebView 桌面端 target | v1.0/v1.1 的 React + TS + Vite（已于 v1.2 移除） |
+| **内嵌 CSS 设计系统**（`assets/app.css`） | 通过 `include_str!` 注入，Web 与 Desktop 样式完全一致、零 CDN、零外部 CSS 工具链 | Ant Design 5 / Tailwind |
+| **自研 `platform` 适配层** | WASM 走 `fetch` + `EventSource`；Desktop 走 `reqwest`（`cookie_store`）+ 流式 SSE + 可配置服务地址 | TanStack Query |
+| **Dioxus Router** | 类型安全路由（`/clusters/new` 先于 `/clusters/:name`），非 `/api` 与非 `/assets` 路径回退 `index.html.gz` | React Router |
+| **纯 Rust TOML 编辑器**（`components/toml_editor.rs`） | 同步行号栏 + 等宽文本域 + 500ms 防抖服务端校验 + UTF-8/CJK 字节偏移诊断映射 | CodeMirror 6 |
+| **纯 Rust 递归 Schema 表单**（`wizard/schema_form.rs`） | 支持 `$ref` / `$defs` 及内置 addon 全部 `values.schema.json` 类型 | `@rjsf/antd` |
+| **虚拟滚动日志控制台**（`operation/log_console.rs`） | 基于 `MountedData` 滚动偏移，仅渲染可视区行数，10 万行压测 `0.02s–0.03s` | `@tanstack/react-virtual` |
 | 系统字体栈，不打包字体 | 控制体积，离线可用 | — |
 
 ### 5.2 后端
@@ -204,15 +207,15 @@ ui = ["dep:kurin-server"]
 |---|---|
 | **axum + tower-http** | 与现有 tokio 运行时同源；原生 SSE；`tower-http` 提供压缩头、超时、追踪 |
 | **SSE**（不是 WebSocket） | 进度是单向推送；SSE 自带 `Last-Event-ID` 重连语义；不需要交互式终端 |
-| **rusqlite（`bundled`）+ WAL** | 单写者、关系查询（按集群/状态筛选操作）、单文件易备份。用一个专用写线程，读用独立连接。**M0 末尾做交叉编译验证**：x86_64 musl-gcc 与 aarch64 zig 下编译 bundled SQLite；若受阻，回退 `redb`（纯 Rust KV）并把筛选放到内存 |
-| **ts-rs** | 只在 `server/dto.rs` 的 DTO 上派生；`cargo test` 导出，CI 用 `git diff --exit-code` 防漂移 |
+| **rusqlite（`bundled`）+ WAL** | 单写者、关系查询（按集群/状态筛选操作）、单文件易备份。用一个专用写线程，读用独立连接 |
+| **`crates/kurin-api`** | 纯 `serde`/`serde_json` 共享 crate，前后端编译期直连同一套 Rust DTO 与事件类型，替代原 `ts-rs` 代码生成 |
 | **axum-server + rustls** | 仅在 `--tls-*` 时启用；russh 已引入 ring/aws-lc 系密码库，增量有限 |
 | **toml_edit** | 服务端对 TOML 做“添加节点”等结构化修改时保留用户注释和格式（`toml` 0.8 已间接依赖它） |
 
-### 5.3 为什么不选 HTMX，也不选 Rust/WASM 前端
+### 5.3 为什么最终选用纯 Rust Dioxus 0.7（v1.2 修订说明）
 
-- **HTMX + MiniJinja**（G 稿方案二）：零 Node 工具链确实诱人，但本需求的核心交互——按角色联动字段的多节点表格、TOML 编辑器 + 行内诊断、“阶段 × 节点”实时进度网格、多集群自动刷新总览——在 HTMX 下会退化成大量手写 JS，最终维护成本高于一个规范的 SPA。Node 只在发布构建与前端开发时需要，日常 `cargo` 工作流不受影响（§4.2），这个代价可以接受。
-- **Leptos / Dioxus**：单语言、可共享类型，但企业级表格/表单组件生态远不如 antd，WASM 产物 1–3 MB 起，迭代速度与可招募贡献者都更差。
+- v1.0/v1.1 曾因组件生态与 WASM 体积顾虑选用 React + Ant Design，并在当时放弃了 HTMX 与 Rust/WASM。
+- 实际落地后，全量功能迁至 Dioxus 0.7 的 `.gz` 产物总计仅 `832 KiB`，最终 `x86_64-unknown-linux-musl` `tar.gz` 甚至比 React 版缩小了 `287 KiB`（`-1.8%`），同时彻底移除了 Node.js / pnpm / `ts-rs` 与跨语言 DTO 漂移风险，并额外获得了可选 `dioxus-desktop` 本地桌面客户端目标。
 
 ---
 
@@ -443,7 +446,7 @@ CREATE TABLE snapshots (
 |---|---|
 | **集群总览** `/` | 表格：名称、发行版（kubeadm/k3s）、K8s 版本、节点 Ready x/y、健康徽标（健康 / 异常 / 不可达 / 过期）、证书最早到期、最近观测时间、当前操作（可点进）。15 秒轮询快照。 |
 | **新建集群** `/clusters/new` | **表单向导是主入口**（详见 §8.2）；“导入 TOML”和“从模板开始”是次入口。 |
-| **集群详情** `/clusters/:name` | Tab：概览（节点表、未运行 Pod、etcd、证书）· 节点（配置期望与观测合并展示；“添加节点”“删除节点”入口）· 配置（CodeMirror + 行内诊断 + 保存）· 操作历史 · 危险区（销毁集群、移除纳管，两者分开、文案说明差异）。 |
+| **集群详情** `/clusters/:name` | Tab：概览（节点表、未运行 Pod、etcd、证书）· 节点（配置期望与观测合并展示；“添加节点”“删除节点”入口）· 配置（纯 Rust 行号同步 TOML 编辑器 + 行内诊断 + 保存）· 证书 · 操作历史 · 危险区（销毁集群、移除纳管，两者分开、文案说明差异）。 |
 | **操作详情** `/operations/:id` | 上半部分：状态、耗时、**阶段 × 节点进度网格**（任务 key `<phase>/<kind>@<node>` 直接聚合，格子颜色：待执行/执行中/跳过/完成/已核对/告警/失败，点击格子过滤下方日志）；addon 阶段显示资源就绪表（来自 `Resource` 事件）。下半部分：**日志控制台**（§8.5）。按钮：取消 / 重新执行 / 下载日志。断线自动续读。 |
 | **Addon** `/clusters/:name/addons` | 已装 addon（版本、状态、values 摘要）；目录卡片（分类、兼容性标签、不兼容时置灰并说明原因）；安装/升级对话框中的参数表单由 values-schema 自动生成；卸载需要确认。 |
 | **包** `/packages` | 管理机本地缓存与已登记的包源：kind、版本、架构、大小、签名状态、SBOM 下载；导入（URI 或服务端路径）、校验、推送到仓库、制作 base 包（后台操作）。 |
@@ -479,9 +482,9 @@ CREATE TABLE snapshots (
 
 ### 8.4 其他约定
 
-- 文案集中在一个字典文件，首版 `zh-CN`；antd 使用 `zh_CN` locale；`en` 在 M3 补。
-- 不使用任何 CDN；所有资源打包进 `dist`。
-- 路由懒加载 CodeMirror（只在配置页加载）。
+- 文案集中在一个字典模块（`crates/kurin-ui/src/i18n/`），完整支持 `zh-CN` / `en`（596 键编译与单测强制对齐），运行时即时切换并持久化。
+- 不使用任何 CDN；所有资源与 `app.css` 均打包/内嵌。
+- TOML 编辑器为纯 Rust 轻量实现，无需按路由懒加载外部 JS 编辑器。
 
 ### 8.5 日志控制台（v1.1 新增）
 
@@ -509,7 +512,7 @@ CREATE TABLE snapshots (
 | 搜索 | 全文搜索并高亮，支持上一个/下一个；“跳到第一个错误” |
 | 跟随 | 默认跟随最新输出；用户向上滚动时自动暂停，出现“回到最新”按钮 |
 | 颜色 | 级别配色；远端输出中的 ANSI 颜色码在服务端去除并转换为样式片段（不在前端解析转义序列） |
-| 规模 | 虚拟滚动（`@tanstack/react-virtual`），十万行级别不卡；历史按 `seq` 分页加载 |
+| 规模 | 自研虚拟滚动（基于 `MountedData` 滚动偏移），十万行级别不卡；历史按 `seq` 分页加载 |
 | 下载 | 当前筛选结果或完整日志，格式为 `.log`（人读，带时间戳）或 `.jsonl`（机读，与 `kurin logs --json` 一致） |
 | 脱敏 | 服务端在事件入库前已替换秘密值；前端不做二次处理 |
 | 资源跟踪 | `RES` 行来自就绪跟踪器；卡住时自动附带的 Pod 事件与容器日志尾部以子行展示 |
@@ -522,9 +525,19 @@ CLI 同样可以使用这些能力：`kurin logs --op <id> [--follow] [--node cp
 
 - 静态资源只嵌入 `.gz` 版本，响应带 `Content-Encoding: gzip`，运行时零压缩开销；不同时嵌入原文件/Brotli 副本。
 - 预期增量来源：axum/hyper/tower、bundled SQLite、rustls 服务端、前端 gz 资源。**M1 结束时实测**两架构 release 二进制大小，写入本文档并设为 CI 告警阈值（建议增长不超过实测值 +10%）。
-- 发布配方打印 `web/dist` 总量与二进制大小，便于追踪。
+- 发布配方打印 `crates/kurin-ui/dist` 总量与二进制大小，便于追踪。
 
-**WP-55 实测（2026-10-28，`just release-musl`，`--features ui`）**：
+**v1.2 纯 Rust Dioxus 0.7 实测（2027-01-02，x86_64）**：
+
+| 产物 | 大小 |
+|---|---|
+| `crates/kurin-ui/dist`（仅 `.gz`，11 个文件，含 7 个 snippets） | 832 KiB（主 `.wasm.gz` 730 KiB、`.js.gz` 13 KiB、`.css.gz` 5.5 KiB） |
+| x86_64-unknown-linux-musl `kurin`（`--features ui`，`static-pie`） | 35,209,984 B（33.6 MiB；`tar.gz` **15,549,602 B**，较 v0.6.1 React 版减少 287 KB / -1.8%） |
+| `kurin-ui` 桌面端（`--features desktop` release） | 10,472,736 B（10.0 MiB） |
+
+> 注：Debian/Ubuntu 自带 `wasm-opt 108` 暂不支持 Rust 1.101 的 `misc 17` 指令，`scripts/build-ui.sh` 会自动回退保留 `wasm-release` 产物；升级 `binaryen >= 119` 后体积可进一步下降。
+
+**历史基线 — WP-55 React 版实测（2026-10-28，`just release-musl`，`--features ui`）**：
 
 | 产物 | 大小 |
 |---|---|
@@ -588,11 +601,11 @@ M1 + M2 即满足“创建、销毁、多集群状态展示”的核心需求。
 
 | # | 决策 | 结论 |
 |---|---|---|
-| D1 | 前端工程 | 同仓 `web/`，独立构建 |
-| D2 | 交付 | 嵌入单二进制，`kurin serve`；v1 不支持分离部署 |
-| D3 | 前端栈 | React + TS + Vite + Ant Design 5 + TanStack Query + React Router + CodeMirror 6 + @rjsf/antd + @tanstack/react-virtual |
-| D4 | 后端栈 | axum + SSE + rusqlite（WAL）+ ts-rs + toml_edit；TLS 用 rustls（可选） |
-| D5 | 代码结构 | （v1.1）`crates/kurin-ops`（共享）+ `crates/kurin-server`，由 bin 的 feature `ui` 引入 |
+| D1 | 前端工程 | （v1.2）同仓 `crates/kurin-ui`（纯 Rust），独立 feature 控制 `web` / `desktop` |
+| D2 | 交付 | Web 端嵌入单二进制 `kurin serve`；同时预留可选 `dioxus-desktop` 原生桌面端 |
+| D3 | 前端栈 | （v1.2）Dioxus 0.7 + 内嵌 CSS + 自研 `platform`（fetch/EventSource & reqwest/SSE）+ 纯 Rust TOML 编辑器/Schema 表单/虚拟滚动日志控制台 |
+| D4 | 后端栈 | （v1.2）axum + SSE + rusqlite（WAL）+ `crates/kurin-api` 共享 DTO + toml_edit；TLS 用 rustls（可选） |
+| D5 | 代码结构 | （v1.2）`crates/kurin-api` + `crates/kurin-ops` + `crates/kurin-server` + `crates/kurin-ui`，由 bin 的 feature `ui` 引入 `kurin-server` |
 | D6 | 默认构建 | 不含 UI、无需 Node；发布构建含 UI |
 | D7 | 集群身份 | 集群 `name` 唯一，v1 不支持改名 |
 | D8 | 恢复语义 | 中断 → `interrupted` → 幂等重跑；不做回滚、不做人工核对流程 |

@@ -2,6 +2,64 @@
 
 All notable changes to kurin. Format follows Keep a Changelog; semver.
 
+## Unreleased
+
+### Added
+- Shared pure-`serde` wire DTO crate `crates/kurin-api` (`session`, `error`,
+  `meta`, `clusters`, `operations`, `wizard`, `addons`, `packages`, and
+  `events`/`PlanView` mirrors) usable on `wasm32-unknown-unknown`, `musl`,
+  and desktop targets without OS dependencies, verified by lossless
+  roundtrip tests in `crates/kurin-server/tests/wire_compat.rs`.
+- Pure-Rust Dioxus 0.7 cross-platform UI crate `crates/kurin-ui`
+  (`default = []`), supporting embedded Web WASM (`--features web`) and an
+  optional native WebView desktop target (`--features desktop` via
+  `dioxus-desktop`, `just desktop-check`, `just desktop-build`), complete
+  with embedded `assets/app.css`, 596-key `zh-CN`/`en` i18n switching,
+  9-step creation wizard, recursive Draft 2020-12 JSON Schema addon forms,
+  line-numbered pure-Rust TOML editor with UTF-8/CJK diagnostic mapping,
+  stage × node progress grid, and 100k-line virtualized log console.
+- Pure-Rust WASM build pipeline `scripts/build-ui.sh` (`wasm-release`
+  profile, `wasm-bindgen`, `wasm-opt` with graceful fallback for older
+  `binaryen`, SHA-256 hashed root-relative `/assets/` bundles, `snippets/`,
+  and `gzip -9 -n` pre-compression into `crates/kurin-ui/dist/`).
+- `addons/local-path` now supports configuring the host data path via
+  values (e.g. `/data/local-pv`) instead of hardcoding
+  `/opt/local-path-provisioner`.
+
+### Changed
+- Replaced the React/TypeScript/Ant Design `web/` frontend with
+  `crates/kurin-ui`; `kurin-server` now embeds `crates/kurin-ui/dist/`
+  with explicit `application/wasm` MIME handling. Measured x86_64 static
+  `musl` release `tar.gz` size decreased by ~287 KB (`15,549,602 B` vs
+  `15,836,829 B` in v0.6.1).
+- Simplified `Dockerfile` to a single pure-Rust `rust:1-bookworm` builder
+  stage and updated `.github/workflows/{check,release}.yml` and `justfile`
+  to use `wasm32-unknown-unknown`, `wasm-bindgen-cli`, `binaryen`, and
+  (for desktop checks) `libgtk-3-dev` / `libwebkit2gtk-4.1-dev` /
+  `libxdo-dev`.
+- `kubeadm` templates now pin kubelet `--node-ip` from
+  `node.internal_address`, and `containerd` installs now write
+  `/etc/crictl.yaml`.
+
+### Removed
+- Removed the legacy `web/` React/Vite/pnpm project, `ts-rs`,
+  `crates/kurin-server/src/ts_bindings.rs`, `kurin-core`'s optional `ts`
+  feature, and the `just web-install` / `just ts-bindings` recipes.
+
+### Fixed
+- Fixed an infinite reactive `use_effect` loop in `ClusterUpgradeDialog`
+  (`use_reactive!` + `peek()`) that hung `/clusters/:name`, and deferred
+  empty wizard `render -> validate` calls on initial mount to avoid a
+  premature HTTP 422 banner on step 1.
+- Updated `kurin/tests/logs.rs` timestamp assertion from hardcoded
+  `"2026-"` to general RFC 3339 format check.
+- B200 field-review fixes (`ef7aa79`): load and persist `nf_conntrack` in
+  `SysctlTask` / `precheck`; preserve existing `[ssh.auth]` on
+  `create cluster -f <cfg> --yes` without repeating SSH flags; treat
+  missing `kubectl` (exit 127) during `--dry-run --check` as drift rather
+  than aborting; run `post/labels` against control-plane kubeconfig
+  instead of worker nodes.
+
 ## 0.6.1 - 2027-01-01
 
 ### Added
