@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::assets::StaticAssets;
-use crate::auth::TokenStore;
+use crate::auth::{LoginRateLimiter, PasswordStore, StoredCredential, TokenStore};
 use crate::collector::Collector;
 use crate::config::ServeOptions;
 use crate::host::HostAllowlist;
 use crate::ops::{BusRegistry, OpRunner, OperationBackend};
-use crate::session::{Session, SessionStore};
+use crate::session::{AuthMethod, Session, SessionRecord, SessionStore};
 use crate::store::{Store, StoreError};
 
 /// Cloneable handle to the server state.
@@ -20,6 +20,9 @@ pub struct AppState(Arc<Inner>);
 
 struct Inner {
     token: Mutex<TokenStore>,
+    password: Mutex<PasswordStore>,
+    token_enabled: bool,
+    login_limiter: LoginRateLimiter,
     sessions: SessionStore,
     hosts: HostAllowlist,
     version: &'static str,
@@ -40,6 +43,7 @@ impl AppState {
     pub fn new(
         opts: &ServeOptions,
         token: TokenStore,
+        password: PasswordStore,
         store: Store,
         backend: Arc<dyn OperationBackend>,
     ) -> Result<Self, StoreError> {
@@ -54,6 +58,9 @@ impl AppState {
         let collector = Collector::new(store.clone());
         Ok(Self(Arc::new(Inner {
             token: Mutex::new(token),
+            password: Mutex::new(password),
+            token_enabled: !opts.disable_token,
+            login_limiter: LoginRateLimiter::new(),
             sessions: SessionStore::new(),
             hosts: HostAllowlist::new(opts.listen.port(), &opts.public_hosts),
             version: env!("CARGO_PKG_VERSION"),
@@ -109,9 +116,56 @@ impl AppState {
         self.0.version
     }
 
+    /// Whether bootstrap token login is enabled.
+    pub fn token_enabled(&self) -> bool {
+        self.0.token_enabled
+    }
+
+    /// Whether administrator username + password authentication is configured.
+    pub fn has_password(&self) -> bool {
+        self.password().is_configured()
+    }
+
+    /// Configured administrator username, if password auth is enabled.
+    pub fn admin_username(&self) -> Option<String> {
+        self.password().username()
+    }
+
+    /// Clone of the stored credential for off-thread bcrypt verification.
+    pub(crate) fn password_credential(&self) -> Option<StoredCredential> {
+        self.password().credential()
+    }
+
+    /// Persist a new administrator credential and drop every existing session.
+    pub(crate) fn update_password(
+        &self,
+        username: String,
+        password_hash: String,
+        source: &str,
+    ) -> std::io::Result<StoredCredential> {
+        let cred = self.password().update(username, password_hash, source)?;
+        self.0.sessions.invalidate_all();
+        Ok(cred)
+    }
+
     /// Constant-time token check (the login exchange).
     pub fn verify_token(&self, presented: &str) -> bool {
-        self.token().verify(presented)
+        self.0.token_enabled && self.token().verify(presented)
+    }
+
+    /// Check login failure rate limit for `key` (client IP).
+    pub(crate) fn check_login_rate(&self, key: &str) -> Result<(), u64> {
+        self.0.login_limiter.check(key)
+    }
+
+    /// Record a failed login attempt for `key` (client IP).
+    pub(crate) fn record_login_failure(&self, key: &str) {
+        self.0.login_limiter.record_failure(key);
+    }
+
+    /// Reset failed login counter for `key` after a successful login.
+    pub(crate) fn reset_login_rate(&self, key: &str) {
+        self.0.login_limiter.reset(key);
     }
 
     /// Generate a fresh token, persist it and drop every session
@@ -128,13 +182,18 @@ impl AppState {
     }
 
     /// Create a session (the login exchange succeeded).
-    pub fn create_session(&self) -> Session {
-        self.0.sessions.create()
+    pub fn create_session(&self, auth_method: AuthMethod, username: Option<String>) -> Session {
+        self.0.sessions.create(auth_method, username)
     }
 
     /// True when `id` names a live session.
     pub fn validate_session(&self, id: &str) -> bool {
         self.0.sessions.validate(id)
+    }
+
+    /// Metadata of a live session, if any.
+    pub fn get_session(&self, id: &str) -> Option<SessionRecord> {
+        self.0.sessions.get(id)
     }
 
     /// Remove a session (logout).
@@ -173,5 +232,9 @@ impl AppState {
 
     fn token(&self) -> std::sync::MutexGuard<'_, TokenStore> {
         self.0.token.lock().expect("token store poisoned")
+    }
+
+    fn password(&self) -> std::sync::MutexGuard<'_, PasswordStore> {
+        self.0.password.lock().expect("password store poisoned")
     }
 }

@@ -22,8 +22,8 @@ pub use clusters::{
 };
 pub use error::{
     Diagnostic, ErrorEnvelope, Label, CODE_CONFLICT, CODE_FORBIDDEN_HOST, CODE_INTERNAL,
-    CODE_INVALID_REQUEST, CODE_NOT_FOUND, CODE_UNAUTHORIZED, CODE_UNAVAILABLE,
-    CODE_VALIDATION_FAILED,
+    CODE_INVALID_REQUEST, CODE_NOT_FOUND, CODE_TOO_MANY_REQUESTS, CODE_UNAUTHORIZED,
+    CODE_UNAVAILABLE, CODE_VALIDATION_FAILED,
 };
 pub use meta::{CapabilityRow, MetaResponse};
 pub use operations::{
@@ -32,7 +32,10 @@ pub use operations::{
     TaskView,
 };
 pub use packages::{CreateBaseBody, ImportPackageBody, PackageList, PackageView, PushBody};
-pub use session::{Healthz, LoginRequest, SessionInfo};
+pub use session::{
+    AuthMethodsResponse, ChangePasswordRequest, ChangePasswordResponse, Healthz, LoginRequest,
+    SessionInfo,
+};
 pub use wizard::{
     NodeBody, ParseNodesBody, ParsedNode, ParsedNodes, ProbeBody, ProbeFacts, ProbeResponse,
     RenderBody, RenderedConfig, SshBody, ValidResponse, ValidateBody,
@@ -118,6 +121,9 @@ mod tests {
         let session = SessionInfo {
             expires_at: "2027-01-03T00:00:00Z".into(),
             version: "0.6.1".into(),
+            username: None,
+            auth_method: None,
+            password_configured: None,
         };
         let session_json = serde_json::to_value(&session).unwrap();
         assert_eq!(

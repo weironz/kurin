@@ -750,6 +750,22 @@ struct ServeArgs {
     /// Global cap on concurrently executing operations (default: 2).
     #[arg(long, value_name = "N", default_value_t = 2)]
     max_concurrent_ops: usize,
+    /// Administrator username for password login (falls back to
+    /// `KURIN_ADMIN_USERNAME`, default `admin` when a password is set).
+    #[arg(long, value_name = "USER")]
+    admin_username: Option<String>,
+    /// File containing the initial administrator password (alternative to
+    /// `KURIN_ADMIN_PASSWORD` / `KURIN_ADMIN_PASSWORD_HASH`).
+    #[arg(long, value_name = "FILE")]
+    admin_password_file: Option<PathBuf>,
+    /// Force-overwrite persisted `<data>/auth.json` with the configured
+    /// password/hash on startup (also `KURIN_RESET_ADMIN_PASSWORD=1`).
+    #[arg(long)]
+    reset_admin_password: bool,
+    /// Disable bootstrap token login (requires password authentication;
+    /// also `KURIN_DISABLE_TOKEN=1`).
+    #[arg(long)]
+    disable_token: bool,
 }
 
 #[tokio::main(flavor = "multi_thread")]
@@ -1334,6 +1350,31 @@ fn versions(out: OutputOpts) -> Result<()> {
 async fn serve(args: ServeArgs) -> Result<()> {
     #[cfg(feature = "ui")]
     {
+        let env_non_empty = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let env_truthy = |key: &str| {
+            std::env::var(key).ok().is_some_and(|v| {
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+            })
+        };
+        let admin_password = match args.admin_password_file {
+            Some(path) => {
+                let raw = std::fs::read_to_string(&path).map_err(|e| {
+                    miette::miette!(
+                        "failed to read --admin-password-file {}: {e}",
+                        path.display()
+                    )
+                })?;
+                Some(raw.trim_end_matches(['\r', '\n']).to_string())
+            }
+            None => std::env::var("KURIN_ADMIN_PASSWORD")
+                .ok()
+                .filter(|v| !v.is_empty()),
+        };
         let options = kurin_server::ServeOptions {
             listen: args.listen,
             data_dir: args.data_dir.unwrap_or_else(kurin_server::default_data_dir),
@@ -1351,6 +1392,14 @@ async fn serve(args: ServeArgs) -> Result<()> {
             allow_insecure_http: args.allow_insecure_http,
             rotate_token: args.rotate_token,
             max_concurrent_ops: args.max_concurrent_ops,
+            admin_username: args
+                .admin_username
+                .or_else(|| env_non_empty("KURIN_ADMIN_USERNAME")),
+            admin_password,
+            admin_password_hash: env_non_empty("KURIN_ADMIN_PASSWORD_HASH"),
+            reset_admin_password: args.reset_admin_password
+                || env_truthy("KURIN_RESET_ADMIN_PASSWORD"),
+            disable_token: args.disable_token || env_truthy("KURIN_DISABLE_TOKEN"),
         };
         kurin_server::serve(options)
             .await

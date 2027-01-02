@@ -17,6 +17,8 @@ rust-embed = { workspace = true, optional = true, features = ["include-exclude"]
 mime_guess.workspace = true
 axum.workspace = true
 axum-server.workspace = true
+bcrypt.workspace = true
+
 kurin-api.workspace = true
 kurin-artifact.workspace = true
 kurin-components.workspace = true

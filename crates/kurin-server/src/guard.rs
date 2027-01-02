@@ -84,11 +84,13 @@ fn request_host(req: &Request) -> &str {
         .unwrap_or_default()
 }
 
-/// `/api/v1/healthz` is the liveness probe and `POST /api/v1/session` is
-/// the token exchange itself; every other `/api/v1` request needs a
-/// session (UI §6.10).
+/// `/api/v1/healthz` is the liveness probe, `GET /api/v1/auth/methods` tells
+/// the login page which auth modes are enabled, and `POST /api/v1/session` is
+/// the login exchange itself; every other `/api/v1` request needs a session
+/// (UI §6.10).
 fn is_session_exempt(req: &Request) -> bool {
     req.uri().path() == "/api/v1/healthz"
+        || (req.method() == Method::GET && req.uri().path() == "/api/v1/auth/methods")
         || (req.method() == Method::POST && req.uri().path() == "/api/v1/session")
 }
 

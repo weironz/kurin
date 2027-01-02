@@ -148,6 +148,14 @@ pre {
   background: #fff;
 }
 
+.app-header-user {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.82);
+  padding: 2px 8px;
+  border-radius: var(--k-radius);
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .app-header .btn-text {
   color: rgba(255, 255, 255, 0.88);
 }
@@ -1192,6 +1200,11 @@ pre {
   color: var(--k-text-secondary);
   line-height: 1.5;
 }
+
+.login-tabs {
+  margin-top: -6px;
+}
+
 
 /* -------------------------------------------------------------------------- */
 /* Progress Grid                                                              */

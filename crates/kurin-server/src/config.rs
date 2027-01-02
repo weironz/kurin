@@ -37,7 +37,7 @@ pub struct TlsPaths {
 }
 
 /// Everything `kurin serve` needs (UI §3.1 / §6.10).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServeOptions {
     /// Bind address; loopback unless explicitly widened.
     pub listen: SocketAddr,
@@ -54,6 +54,44 @@ pub struct ServeOptions {
     /// Global cap on concurrently executing mutating operations
     /// (`--max-concurrent-ops`, UI §6.5; default 2).
     pub max_concurrent_ops: usize,
+    /// Optional administrator username (defaults to `"admin"` when a password
+    /// is configured).
+    pub admin_username: Option<String>,
+    /// Optional plaintext initial administrator password (from
+    /// `KURIN_ADMIN_PASSWORD` or `--admin-password-file`).
+    pub admin_password: Option<String>,
+    /// Optional pre-hashed bcrypt password (from `KURIN_ADMIN_PASSWORD_HASH`).
+    pub admin_password_hash: Option<String>,
+    /// Force-overwrite persisted `<data>/auth.json` from the configured
+    /// password/hash at startup.
+    pub reset_admin_password: bool,
+    /// Disable bootstrap token login (requires password auth to be configured).
+    pub disable_token: bool,
+}
+
+impl std::fmt::Debug for ServeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServeOptions")
+            .field("listen", &self.listen)
+            .field("data_dir", &self.data_dir)
+            .field("public_hosts", &self.public_hosts)
+            .field("tls", &self.tls)
+            .field("allow_insecure_http", &self.allow_insecure_http)
+            .field("rotate_token", &self.rotate_token)
+            .field("max_concurrent_ops", &self.max_concurrent_ops)
+            .field("admin_username", &self.admin_username)
+            .field(
+                "admin_password",
+                &self.admin_password.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "admin_password_hash",
+                &self.admin_password_hash.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("reset_admin_password", &self.reset_admin_password)
+            .field("disable_token", &self.disable_token)
+            .finish()
+    }
 }
 
 impl Default for ServeOptions {
@@ -66,6 +104,11 @@ impl Default for ServeOptions {
             allow_insecure_http: false,
             rotate_token: false,
             max_concurrent_ops: 2,
+            admin_username: None,
+            admin_password: None,
+            admin_password_hash: None,
+            reset_admin_password: false,
+            disable_token: false,
         }
     }
 }
@@ -79,6 +122,20 @@ pub fn validate(opts: &ServeOptions) -> Result<(), String> {
              （明文 HTTP 会暴露访问令牌与会话 cookie）",
             opts.listen
         ));
+    }
+    if opts.admin_password.is_some() && opts.admin_password_hash.is_some() {
+        return Err(
+            "不能同时指定明文管理员密码（KURIN_ADMIN_PASSWORD / --admin-password-file）与哈希（KURIN_ADMIN_PASSWORD_HASH）".into(),
+        );
+    }
+    if let Some(username) = opts.admin_username.as_deref() {
+        crate::auth::validate_username(username)?;
+    }
+    if let Some(password) = opts.admin_password.as_deref() {
+        crate::auth::validate_password(password)?;
+    }
+    if let Some(hash) = opts.admin_password_hash.as_deref() {
+        crate::auth::validate_bcrypt_hash(hash)?;
     }
     Ok(())
 }

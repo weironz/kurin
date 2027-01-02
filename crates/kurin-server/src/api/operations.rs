@@ -186,7 +186,7 @@ pub(crate) async fn submit(
         cluster,
         kind: body.kind,
         params: body.params,
-        actor: actor(&headers, peer),
+        actor: actor(&state, &headers, peer),
         retry_of: None,
         ephemeral_ssh: body.ssh,
     })?;
@@ -305,7 +305,7 @@ pub(crate) async fn retry(
     headers: HeaderMap,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
 ) -> Result<Response, ApiError> {
-    let record = state.runner().retry(&id, actor(&headers, peer))?;
+    let record = state.runner().retry(&id, actor(&state, &headers, peer))?;
     Ok((StatusCode::ACCEPTED, Json(operation_view(record, None))).into_response())
 }
 

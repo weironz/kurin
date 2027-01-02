@@ -33,7 +33,7 @@ use std::time::Duration;
 use axum::Router;
 
 pub use assets::StaticAssets;
-pub use auth::TokenStore;
+pub use auth::{PasswordStore, TokenStore};
 pub use collector::{
     Collection, Collector, CollectorSettings, KurinStatusProvider, RefreshOutcome, StatusProvider,
     DEFAULT_CERT_INTERVAL, DEFAULT_CONCURRENCY, DEFAULT_INTERVAL, DEFAULT_REFRESH_DEDUPE,
@@ -49,7 +49,7 @@ pub use ops::{
     OperationBackend, RouterLayer, SubmitRequest,
 };
 pub use routes::router;
-pub use session::{SessionStore, SESSION_COOKIE, SESSION_TTL};
+pub use session::{AuthMethod, SessionRecord, SessionStore, SESSION_COOKIE, SESSION_TTL};
 pub use state::AppState;
 pub use store::{
     ClusterRecord, ConfigRevision, Lifecycle, NewOperation, OperationFilter, OperationRecord,
@@ -68,20 +68,22 @@ pub enum ServeError {
     Store(#[from] StoreError),
 }
 
-/// Result of [`startup`]: the ready state plus the one-time print flag.
+/// Result of [`startup`]: the ready state plus startup status metadata.
 pub struct Startup {
     pub state: AppState,
     /// A token was generated (first start or `--rotate-token`): the caller
-    /// prints the login link exactly once.
+    /// prints the login link exactly once (unless `--disable-token` is set).
     pub fresh_token: bool,
+    /// Optional human-readable notice about password auth initialization.
+    pub auth_notice: Option<String>,
 }
 
-/// Validate `opts`, load (create/rotate) the token and build the state.
+/// Validate `opts`, load (create/rotate) auth stores and build the state.
 pub fn startup(opts: &ServeOptions) -> Result<Startup, ServeError> {
-    let (token, fresh) = load_token(opts)?;
+    let (token, fresh, password, auth_notice) = load_auth(opts)?;
     let store = Store::open_with(StoreOptions::new(&opts.data_dir))?;
     let backend = std::sync::Arc::new(KurinBackend::new(store.clone()));
-    startup_with_backend_and_store(opts, token, fresh, store, backend)
+    startup_with_backend_and_store(opts, token, fresh, password, auth_notice, store, backend)
 }
 
 /// [`startup`] with a caller-supplied backend (tests drive deterministic
@@ -90,12 +92,14 @@ pub fn startup_with_backend(
     opts: &ServeOptions,
     backend: std::sync::Arc<dyn OperationBackend>,
 ) -> Result<Startup, ServeError> {
-    let (token, fresh) = load_token(opts)?;
+    let (token, fresh, password, auth_notice) = load_auth(opts)?;
     let store = Store::open_with(StoreOptions::new(&opts.data_dir))?;
-    startup_with_backend_and_store(opts, token, fresh, store, backend)
+    startup_with_backend_and_store(opts, token, fresh, password, auth_notice, store, backend)
 }
 
-fn load_token(opts: &ServeOptions) -> Result<(TokenStore, bool), ServeError> {
+fn load_auth(
+    opts: &ServeOptions,
+) -> Result<(TokenStore, bool, PasswordStore, Option<String>), ServeError> {
     validate(opts).map_err(ServeError::InvalidArgs)?;
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -106,20 +110,30 @@ fn load_token(opts: &ServeOptions) -> Result<(TokenStore, bool), ServeError> {
         token.rotate()?;
         fresh = true;
     }
-    Ok((token, fresh))
+    let (password, auth_notice) =
+        PasswordStore::load_or_init(&opts.data_dir, opts).map_err(ServeError::InvalidArgs)?;
+    if opts.disable_token && !password.is_configured() {
+        return Err(ServeError::InvalidArgs(
+            "启用 --disable-token 时必须先配置管理员账号密码（通过 KURIN_ADMIN_PASSWORD / KURIN_ADMIN_PASSWORD_HASH / --admin-password-file 或已有 auth.json）".into(),
+        ));
+    }
+    Ok((token, fresh, password, auth_notice))
 }
 
 fn startup_with_backend_and_store(
     opts: &ServeOptions,
     token: TokenStore,
     fresh: bool,
+    password: PasswordStore,
+    auth_notice: Option<String>,
     store: Store,
     backend: std::sync::Arc<dyn OperationBackend>,
 ) -> Result<Startup, ServeError> {
-    let state = AppState::new(opts, token, store, backend)?;
+    let state = AppState::new(opts, token, password, store, backend)?;
     Ok(Startup {
         state,
         fresh_token: fresh,
+        auth_notice,
     })
 }
 
@@ -128,7 +142,18 @@ fn startup_with_backend_and_store(
 pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
     let startup = startup(&opts)?;
     install_logger(startup.state.bus_registry());
-    if startup.fresh_token {
+    if let Some(notice) = startup.auth_notice.as_deref() {
+        eprintln!("[serve] {notice}");
+    }
+    if let Some(user) = startup.state.admin_username() {
+        let token_status = if startup.state.token_enabled() {
+            "备用启用"
+        } else {
+            "已禁用"
+        };
+        eprintln!("[serve] 已启用账号密码登录（管理员：{user}；令牌登录：{token_status}）");
+    }
+    if startup.fresh_token && startup.state.token_enabled() {
         println!(
             "登录链接（仅此一次）：{}",
             login_url(&opts, startup.state.token_value())

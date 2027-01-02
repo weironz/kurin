@@ -2,6 +2,25 @@
 
 All notable changes to kurin. Format follows Keep a Changelog; semver.
 
+## Unreleased
+
+### Added
+- Web UI administrator username + password authentication with online password
+  management:
+  - `kurin serve` supports initial credentials via `KURIN_ADMIN_USERNAME`
+    (default `admin`) / `KURIN_ADMIN_PASSWORD` / `KURIN_ADMIN_PASSWORD_HASH` /
+    `--admin-password-file`, forced reset (`--reset-admin-password`), and
+    optional token-login opt-out (`--disable-token` / `KURIN_DISABLE_TOKEN`),
+    persisting bcrypt hashes to `<data>/auth.json` (`0600`) without overwriting
+    UI-changed passwords on restart.
+  - New endpoints `GET /api/v1/auth/methods` (public) and
+    `PUT /api/v1/auth/password` (authenticated; revokes all other sessions and
+    rotates the caller's cookie), plus per-IP login failure rate limiting
+    (HTTP 429) and username attribution in operation `actor` records.
+  - Dioxus UI login page defaults to username + password when configured (with
+    token fallback tab unless disabled) and adds a top-bar **Set / Change
+    Password** modal.
+
 ## 0.7.0 - 2027-01-02
 
 ### Added

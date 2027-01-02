@@ -62,11 +62,13 @@ pub fn router() -> Router<AppState> {
 /// peer address (UI §6.7). The raw cookie value is a bearer credential and
 /// never reaches the database.
 pub(crate) fn actor(
+    state: &AppState,
     headers: &HeaderMap,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
 ) -> String {
-    let session = session::cookie_value(headers, session::SESSION_COOKIE).unwrap_or_default();
-    let digest = Sha256::digest(session.as_bytes());
+    let session_id = session::cookie_value(headers, session::SESSION_COOKIE).unwrap_or_default();
+    let username = state.get_session(&session_id).and_then(|r| r.username);
+    let digest = Sha256::digest(session_id.as_bytes());
     let short = digest
         .iter()
         .take(8)
@@ -75,5 +77,8 @@ pub(crate) fn actor(
     let ip = peer
         .map(|Extension(ConnectInfo(addr))| addr.ip().to_string())
         .unwrap_or_else(|| "unknown".into());
-    format!("{short}@{ip}")
+    match username {
+        Some(user) => format!("{user}:{short}@{ip}"),
+        None => format!("{short}@{ip}"),
+    }
 }

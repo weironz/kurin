@@ -319,6 +319,8 @@ kurin self-update [--check] [--version v0.7.0] [--force]
 kurin serve [--listen 127.0.0.1:7080] [--data-dir DIR]
             [--public-host HOST]... [--tls-cert FILE --tls-key FILE]
             [--allow-insecure-http] [--rotate-token]
+            [--admin-username USER] [--admin-password-file FILE]
+            [--reset-admin-password] [--disable-token]
             [--max-concurrent-ops 2] [--max-upload-parallel 4]
 ```
 

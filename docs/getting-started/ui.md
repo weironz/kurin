@@ -37,8 +37,31 @@ URL 或 Referer 中。
 | `--tls-cert <FILE>` / `--tls-key <FILE>` | PEM 证书链与私钥，启用 HTTPS |
 | `--allow-insecure-http` | 允许在非回环地址上使用明文 HTTP（不推荐） |
 | `--rotate-token` | 重新生成 token，使所有现有会话失效 |
+| `--admin-username <USER>` | 管理员用户名（也支持 `KURIN_ADMIN_USERNAME`，默认 `admin`） |
+| `--admin-password-file <FILE>` | 初始管理员密码文件（也支持 `KURIN_ADMIN_PASSWORD` / `KURIN_ADMIN_PASSWORD_HASH`） |
+| `--reset-admin-password` | 启动时强制用环境变量/密码文件覆盖已持久化的 `<data-dir>/auth.json` |
+| `--disable-token` | 禁用访问令牌登录，仅允许账号密码登录（需先配置密码；也支持 `KURIN_DISABLE_TOKEN=1`） |
 | `--max-concurrent-ops <N>` | 全局并发操作上限，默认 2 |
 | `--max-upload-parallel <N>` | 单次操作的并发载荷上传上限，默认 4 |
+
+## 账号密码登录与在线修改密码
+
+除一次性访问令牌外，`kurin serve` 支持**账号密码登录**（bcrypt 哈希持久化在 `<data-dir>/auth.json`，权限 `0600`）并内置登录失败防爆破限流（单 IP 5 分钟内失败 10 次触发 HTTP 429 冷却）：
+
+- **启动时配置初始账号密码**（适合 Docker Compose `.env`）：
+  ```bash
+  KURIN_ADMIN_USERNAME=admin \
+  KURIN_ADMIN_PASSWORD='YourStrongPassword!' \
+  kurin serve --listen 0.0.0.0:7080 --allow-insecure-http --public-host 10.2.30.42:7080
+  ```
+  也支持直接传预生成的 bcrypt 哈希 `KURIN_ADMIN_PASSWORD_HASH` 或 `--admin-password-file <FILE>`。
+- **UI 内在线设置与修改密码**：
+  - 登录后点击顶部栏右上角的 **「设置密码 / 修改密码」** 即可在线初始化或修改管理员用户名与密码（至少 8 位）。
+  - 修改成功后立即持久化到 `<data-dir>/auth.json` 并吊销所有其他设备上的旧会话（当前浏览器自动无缝换发新 Cookie）。
+  - **重启保护**：通过 UI 修改过的密码在容器/服务重启时会被保留，不会被 `.env` 中的旧初始密码覆盖；如需忘记密码强制重置，可使用令牌登录重置，或在启动时追加 `--reset-admin-password`（或 `KURIN_RESET_ADMIN_PASSWORD=1`）。
+- **令牌登录开关**：
+  - 配置账号密码后，默认**账号密码为主、访问令牌保留为应急备用**（登录页自动优先展示账号密码表单，并可切换至访问令牌）。
+  - 如需彻底关闭令牌登录，启动时加 `--disable-token`（或 `KURIN_DISABLE_TOKEN=1`）。
 
 ## 访问方式
 

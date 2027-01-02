@@ -8,8 +8,8 @@ use axum::Json;
 
 pub use kurin_api::error::{
     Diagnostic, ErrorEnvelope, Label, CODE_CONFLICT, CODE_FORBIDDEN_HOST, CODE_INTERNAL,
-    CODE_INVALID_REQUEST, CODE_NOT_FOUND, CODE_UNAUTHORIZED, CODE_UNAVAILABLE,
-    CODE_VALIDATION_FAILED,
+    CODE_INVALID_REQUEST, CODE_NOT_FOUND, CODE_TOO_MANY_REQUESTS, CODE_UNAUTHORIZED,
+    CODE_UNAVAILABLE, CODE_VALIDATION_FAILED,
 };
 
 /// Every error the API returns. The status set follows UI §7 (400 syntax,
@@ -35,6 +35,9 @@ pub enum ApiError {
     /// 422 — validation failure with diagnostics.
     #[error("校验失败")]
     Validation(Vec<Diagnostic>),
+    /// 429 — too many failed login attempts.
+    #[error("{0}")]
+    TooManyRequests(String),
     /// 503 — graceful shutdown in progress.
     #[error("服务正在关闭")]
     ShuttingDown,
@@ -77,6 +80,7 @@ impl ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -91,6 +95,8 @@ impl ApiError {
             Self::NotFound => CODE_NOT_FOUND,
             Self::Conflict(_) => CODE_CONFLICT,
             Self::Validation(_) => CODE_VALIDATION_FAILED,
+            Self::TooManyRequests(_) => CODE_TOO_MANY_REQUESTS,
+
             Self::ShuttingDown => CODE_UNAVAILABLE,
             Self::Internal(_) => CODE_INTERNAL,
         }

@@ -16,7 +16,31 @@ pub const SESSION_COOKIE: &str = "kurin_session";
 /// Session lifetime; a new login link is needed after it expires.
 pub const SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-type Sessions = HashMap<String, SystemTime>;
+/// How a session was established.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthMethod {
+    Token,
+    Password,
+}
+
+impl AuthMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Token => "token",
+            Self::Password => "password",
+        }
+    }
+}
+
+/// Stored metadata for one live session.
+#[derive(Debug, Clone)]
+pub struct SessionRecord {
+    pub expires_at: SystemTime,
+    pub username: Option<String>,
+    pub auth_method: AuthMethod,
+}
+
+type Sessions = HashMap<String, SessionRecord>;
 
 /// In-memory session registry. Sessions never outlive the process, so a
 /// restart (or a token rotation) logs everyone out by construction.
@@ -29,6 +53,8 @@ pub struct SessionStore {
 pub struct Session {
     pub id: String,
     pub expires_at: SystemTime,
+    pub username: Option<String>,
+    pub auth_method: AuthMethod,
 }
 
 impl SessionStore {
@@ -38,26 +64,43 @@ impl SessionStore {
     }
 
     /// Create a session (login succeeded); expired ones are pruned on the way.
-    pub fn create(&self) -> Session {
+    pub fn create(&self, auth_method: AuthMethod, username: Option<String>) -> Session {
         let mut sessions = self.lock();
-        sessions.retain(|_, deadline| *deadline > SystemTime::now());
+        sessions.retain(|_, record| record.expires_at > SystemTime::now());
         let id = crate::auth::random_hex(32);
         let expires_at = SystemTime::now() + SESSION_TTL;
-        sessions.insert(id.clone(), expires_at);
-        Session { id, expires_at }
+        sessions.insert(
+            id.clone(),
+            SessionRecord {
+                expires_at,
+                username: username.clone(),
+                auth_method,
+            },
+        );
+        Session {
+            id,
+            expires_at,
+            username,
+            auth_method,
+        }
     }
 
     /// True when `id` names a live (unexpired) session.
     pub fn validate(&self, id: &str) -> bool {
-        self.deadline(id).is_some()
+        self.get(id).is_some()
+    }
+
+    /// Live session metadata, if present and unexpired.
+    pub fn get(&self, id: &str) -> Option<SessionRecord> {
+        self.lock()
+            .get(id)
+            .filter(|record| record.expires_at > SystemTime::now())
+            .cloned()
     }
 
     /// Deadline of a live session, if any.
     pub fn deadline(&self, id: &str) -> Option<SystemTime> {
-        self.lock()
-            .get(id)
-            .copied()
-            .filter(|deadline| *deadline > SystemTime::now())
+        self.get(id).map(|record| record.expires_at)
     }
 
     /// Remove one session (logout).
@@ -145,14 +188,18 @@ mod tests {
     #[test]
     fn sessions_validate_expire_and_invalidate() {
         let store = SessionStore::new();
-        let session = store.create();
+        let session = store.create(AuthMethod::Token, None);
         assert!(store.validate(&session.id));
         assert_eq!(store.deadline(&session.id), Some(session.expires_at));
 
         store.remove(&session.id);
         assert!(!store.validate(&session.id));
 
-        let session = store.create();
+        let session = store.create(AuthMethod::Password, Some("admin".into()));
+        assert_eq!(
+            store.get(&session.id).and_then(|r| r.username),
+            Some("admin".into())
+        );
         store.invalidate_all();
         assert!(!store.validate(&session.id));
     }

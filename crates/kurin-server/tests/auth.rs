@@ -440,3 +440,270 @@ async fn first_start_generates_the_token_once() {
     assert!(!second.fresh_token);
     assert_eq!(token(dir.path()).len(), 64);
 }
+
+async fn login_password(app: Router, username: &str, password: &str) -> Response {
+    let request = builder(Method::POST, "/api/v1/session", HOST)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "username": username, "password": password }).to_string(),
+        ))
+        .unwrap();
+    send(app, request).await
+}
+
+#[tokio::test]
+async fn password_auth_login_and_methods_endpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = opts(dir.path());
+    cfg.admin_username = Some("ops".into());
+    cfg.admin_password = Some("Sup3rS3cret!".into());
+    let st = kurin_server::startup(&cfg).unwrap().state;
+    let app = router(st);
+
+    // Unauthenticated methods probe works and reports both password + token fallback.
+    let resp = send(
+        app.clone(),
+        builder(Method::GET, "/api/v1/auth/methods", HOST)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let methods = body(resp).await;
+    assert_eq!(methods["password"], true);
+    assert_eq!(methods["token"], true);
+
+    // Wrong password / wrong username are rejected with 401.
+    let bad_pw = login_password(app.clone(), "ops", "wrong-pass").await;
+    assert_eq!(bad_pw.status(), StatusCode::UNAUTHORIZED);
+    let bad_user = login_password(app.clone(), "admin", "Sup3rS3cret!").await;
+    assert_eq!(bad_user.status(), StatusCode::UNAUTHORIZED);
+
+    // Valid username + password issues strict cookie and reports session metadata.
+    let ok = login_password(app.clone(), "ops", "Sup3rS3cret!").await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let cookie = cookie_pair(&ok);
+    let info = body(ok).await;
+    assert_eq!(info["username"], "ops");
+    assert_eq!(info["authMethod"], "password");
+    assert_eq!(info["passwordConfigured"], true);
+
+    // Authenticated /api/v1/session echoes the metadata.
+    let sess = send(
+        app.clone(),
+        with_cookie(Method::GET, "/api/v1/session", &cookie),
+    )
+    .await;
+    assert_eq!(sess.status(), StatusCode::OK);
+    let sess_body = body(sess).await;
+    assert_eq!(sess_body["username"], "ops");
+    assert_eq!(sess_body["authMethod"], "password");
+
+    // Token fallback still works when --disable-token is not set.
+    let tk_ok = login(app, &token(dir.path())).await;
+    assert_eq!(tk_ok.status(), StatusCode::OK);
+    assert_eq!(body(tk_ok).await["authMethod"], "token");
+}
+
+#[tokio::test]
+async fn disable_token_requires_password_and_blocks_token_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut no_pw = opts(dir.path());
+    no_pw.disable_token = true;
+    assert!(kurin_server::startup(&no_pw).is_err());
+
+    let mut with_pw = opts(dir.path());
+    with_pw.admin_password = Some("Password123!".into());
+    with_pw.disable_token = true;
+    let st = kurin_server::startup(&with_pw).unwrap().state;
+    let app = router(st);
+
+    let methods = body(
+        send(
+            app.clone(),
+            builder(Method::GET, "/api/v1/auth/methods", HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(methods["password"], true);
+    assert_eq!(methods["token"], false);
+
+    // Token login is rejected even with the real token on disk.
+    let tk = login(app.clone(), &token(dir.path())).await;
+    assert_eq!(tk.status(), StatusCode::UNAUTHORIZED);
+
+    // Password login succeeds.
+    let pw = login_password(app, "admin", "Password123!").await;
+    assert_eq!(pw.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn online_password_change_persists_revokes_other_sessions_and_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = opts(dir.path());
+    cfg.admin_password = Some("InitialPass1!".into());
+    let app = router(kurin_server::startup(&cfg).unwrap().state);
+
+    let cookie_a = cookie_pair(&login_password(app.clone(), "admin", "InitialPass1!").await);
+    let cookie_b = cookie_pair(&login_password(app.clone(), "admin", "InitialPass1!").await);
+
+    // Wrong current password -> 401.
+    let wrong_cur = send(
+        app.clone(),
+        builder(Method::PUT, "/api/v1/auth/password", HOST)
+            .header(header::COOKIE, &cookie_a)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "currentPassword": "WrongPassword!",
+                    "newPassword": "NewStrongPass2!"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(wrong_cur.status(), StatusCode::UNAUTHORIZED);
+
+    // Valid password change updates auth.json, rotates caller's cookie, and revokes session B.
+    let changed = send(
+        app.clone(),
+        builder(Method::PUT, "/api/v1/auth/password", HOST)
+            .header(header::COOKIE, &cookie_a)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "currentPassword": "InitialPass1!",
+                    "username": "superadmin",
+                    "newPassword": "NewStrongPass2!"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let fresh_cookie_a = cookie_pair(&changed);
+    let changed_body = body(changed).await;
+    assert_eq!(changed_body["username"], "superadmin");
+    assert_eq!(changed_body["session"]["username"], "superadmin");
+
+    // Session B is revoked.
+    let check_b = send(
+        app.clone(),
+        with_cookie(Method::GET, "/api/v1/session", &cookie_b),
+    )
+    .await;
+    assert_eq!(check_b.status(), StatusCode::UNAUTHORIZED);
+
+    // Caller's rotated cookie stays authenticated.
+    let check_a = send(
+        app.clone(),
+        with_cookie(Method::GET, "/api/v1/session", &fresh_cookie_a),
+    )
+    .await;
+    assert_eq!(check_a.status(), StatusCode::OK);
+
+    // Restart with the old bootstrap env password still set: UI password must survive!
+    let restarted = kurin_server::startup(&cfg).unwrap();
+    assert!(restarted.auth_notice.is_some());
+    let app2 = router(restarted.state);
+    assert_eq!(
+        login_password(app2.clone(), "admin", "InitialPass1!")
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_password(app2, "superadmin", "NewStrongPass2!")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    // Explicit --reset-admin-password overwrites persisted auth.json.
+    let mut reset_cfg = cfg.clone();
+    reset_cfg.reset_admin_password = true;
+    let app3 = router(kurin_server::startup(&reset_cfg).unwrap().state);
+    assert_eq!(
+        login_password(app3, "admin", "InitialPass1!")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn token_session_can_initialize_password_without_current_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = router(state(dir.path()));
+
+    let methods = body(
+        send(
+            app.clone(),
+            builder(Method::GET, "/api/v1/auth/methods", HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(methods["password"], false);
+    assert_eq!(methods["token"], true);
+
+    let tk_cookie = cookie_pair(&login(app.clone(), &token(dir.path())).await);
+    let init = send(
+        app.clone(),
+        builder(Method::PUT, "/api/v1/auth/password", HOST)
+            .header(header::COOKIE, &tk_cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "username": "admin",
+                    "newPassword": "FirstPassword1!"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(init.status(), StatusCode::OK);
+
+    let methods_after = body(
+        send(
+            app.clone(),
+            builder(Method::GET, "/api/v1/auth/methods", HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(methods_after["password"], true);
+
+    assert_eq!(
+        login_password(app, "admin", "FirstPassword1!")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn login_rate_limiter_throttles_after_repeated_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = opts(dir.path());
+    cfg.admin_password = Some("GoodPass123!".into());
+    let app = router(kurin_server::startup(&cfg).unwrap().state);
+
+    for _ in 0..10 {
+        let resp = login_password(app.clone(), "admin", "WrongPass!").await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+    let blocked = login_password(app, "admin", "GoodPass123!").await;
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body(blocked).await["code"], "too-many-requests");
+}

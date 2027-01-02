@@ -169,6 +169,12 @@ services:
   kurin:
     image: willdockerhub/kurin:0.7.0
     container_name: kurin
+    environment:
+      # 可选：配置初始管理员账号密码（也可先用 token 登录后在 UI 右上角「设置密码」初始化）
+      KURIN_ADMIN_USERNAME: ${KURIN_ADMIN_USERNAME:-admin}
+      KURIN_ADMIN_PASSWORD: ${KURIN_ADMIN_PASSWORD:-}
+      # 可选：彻底禁用 token 登录（需已配置密码）
+      # KURIN_DISABLE_TOKEN: "1"
     command:
       - serve
       - --listen
@@ -185,6 +191,8 @@ services:
 volumes:
   kurin-data:
 ```
+
+> 通过 UI 在线修改后的密码会持久化在 `/data/kurin/auth.json`（仅保存 bcrypt 哈希），容器重启后不会被 `.env` 中的旧 `KURIN_ADMIN_PASSWORD` 覆盖；如需强制重置请临时设置 `KURIN_RESET_ADMIN_PASSWORD=1`。
 
 ## 宿主机 CLI + Docker 常驻 UI 协同建议
 
