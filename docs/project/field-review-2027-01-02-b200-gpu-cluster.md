@@ -17,7 +17,7 @@
 | 4 | P2 | 优化 | `kubeadm` 模板未按 `node.internal_address` 固定 kubelet `--node-ip`；`containerd` 运行时未写入 `/etc/crictl.yaml` | 已修复 |
 | 5 | P2 | 优化 | `addons/local-path` 写死 `/opt/local-path-provisioner`，不支持通过 values 配置数据盘路径（如 `/data/local-pv`） | 已修复 |
 | 6 | P0 | Bug | `post/labels`（`crates/kurin-components/src/tasks/post.rs`）在 worker 节点上执行 `kubectl --kubeconfig /etc/kubernetes/admin.conf`，因 worker 无 `admin.conf` 必然失败 | 已修复 |
-| 7 | P1 | 优化 | 内置 Cilium 升级至 `1.20.6`，并将 K8s `1.37+` 校验策略由硬报错调整为前向兼容告警放行（`< 1.33` 仍拒绝） | 已修复（待实机验证） |
+| 7 | P1 | 优化 | 内置 Cilium 升级至 `1.20.6`，并将 K8s `1.37+` 校验策略由硬报错调整为前向兼容告警放行（`< 1.33` 仍拒绝） | 已修复并实机验证 |
 
 ## 详细说明
 
@@ -94,7 +94,20 @@
 
 ## 修复记录
 
-基线提交：`1af5ce1`（`v0.6.1`），全部 6 项问题与优化均已在 `main` 分支修复并提交（未 push、未覆盖 `/usr/local/bin/kurin`）：
+基线提交：`1af5ce1`（`v0.6.1`），全部 7 项问题与优化均已在 `main` 分支修复并提交（未 push）：
+
+- **提交记录**：
+  - `ef7aa79`：`fix: address B200 field-review issues (#1-#6)`
+  - `3d4411e`：`feat(cilium): bump embedded Cilium to 1.20.6 and warn on K8s 1.37+`
+
+- **实机闭环验证（AIS B200 `k8s-cp-01` `10.2.30.43` + `b200-29` `10.2.10.29`，K8s `v1.37.4` + Cilium `1.20.6`）**：
+  - `#2` / `#3`：`kurin create cluster -f /home/gsops/data/stacks/kurin/ais-b200.kurin.toml --dry-run --check` 不再需要 `--ssh-key`，且在未装 `kubectl` 的全新节点上无 `exited 127` 报错（`post/labels@b200-29` 正常标为 `[would-change]`）。
+  - 端到端一键交付：`kurin create cluster -f /home/gsops/data/stacks/kurin/ais-b200.kurin.toml --yes -v` **1m 46s 完成全部阶段（exit `0`）**，零人工介入。
+  - `#1`：`/etc/modules-load.d/kurin.conf` 自动写入 `overlay`、`br_netfilter`、`nf_conntrack`，`kube-proxy` 一次 `1/1 Running`（0 重启）。
+  - `#4`：`/etc/crictl.yaml` 已自动安装且 `crictl ps` 正常；`/etc/kurin/kubeadm-join.yaml` 含 `kubeletExtraArgs: [{name: node-ip, value: 10.2.10.29}]`。
+  - `#5`：`local-path-config` 直接配置为 `["/data/local-pv"]`，`neostor-agent-state` PVC 直接落盘于 `/data/local-pv/pvc-...`。
+  - `#6`：`post/labels@b200-29` 在控制面锚点 `0.14s` 完成，`b200-29` 自动获得 `topology.kubernetes.io/rack=rack-b200-tail`。
+  - `#7`：全部 5 个 Cilium `1.20.6` Pod（`cilium` × 2、`cilium-envoy` × 2、`cilium-operator`）`1/1 Running`（0 重启），实测跨命名空间 `NetworkPolicy`（`default-deny-ingress`）真实阻断超时通过（`PASS_BLOCKED`）。
 
 - **#1 `nf_conntrack`**：
   - `crates/kurin-components/src/tasks/prepare.rs`：新增 `KERNEL_MODULES`（`overlay`、`br_netfilter`、`nf_conntrack`），`Sysctl::apply` 写入 `/etc/modules-load.d/kurin.conf` 并 `modprobe nf_conntrack 2>&1 || true`；`Sysctl::check` 校验持久化文件与 `/sys/module/*`（及 `/proc/modules`）加载状态；同步更新 `describe()` 与单测。
