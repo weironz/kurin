@@ -11,6 +11,8 @@ use miette::{IntoDiagnostic, Result};
 
 use kurin::cli;
 use kurin::cli::addon;
+use kurin::cli::self_update;
+
 use kurin::cli::quick::{
     self, KnownHostsArg, NodeNameStrategy, QuickArgs, QuickConfig, SaveDefault, SaveOutcome,
 };
@@ -199,6 +201,9 @@ enum Commands {
     Import(ImportArgs),
     /// Print the supported Kubernetes version matrix for this build.
     Versions,
+    /// Update the kurin binary itself from GitHub Releases (or a custom mirror).
+    #[command(visible_alias = "update")]
+    SelfUpdate(self_update::SelfUpdateArgs),
     /// Run the web UI server (built with `--features ui`).
     Serve(ServeArgs),
 }
@@ -1289,6 +1294,7 @@ async fn run(cli: Cli) -> Result<()> {
         },
         Commands::Import(args) => run_import(args, out).await,
         Commands::Versions => versions(out),
+        Commands::SelfUpdate(args) => self_update::run(&args, out.json_enabled()).await,
         Commands::Serve(args) => serve(args).await,
     }
 }

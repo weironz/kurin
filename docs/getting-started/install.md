@@ -44,6 +44,25 @@ kurin --version
 kurin create config | head -20
 ```
 
+## 升级已有二进制（自更新）
+
+已安装 `kurin`（`>= v0.7.0`）时，可直接自更新：
+
+```bash
+# 仅检查是否有新版本
+kurin self-update --check
+
+# 更新到最新版本（若安装在 /usr/local/bin 等 root 目录，需加 sudo）
+sudo kurin self-update
+# 等价别名：sudo kurin update
+
+# 固定版本或使用内网镜像
+sudo kurin self-update --version v0.7.0
+sudo kurin self-update --base-url https://mirror.example.com/kurin/releases
+```
+
+命令会自动校验 `.sha256` 并在目标目录原子替换当前二进制。
+
 ## 方式二：手动下载
 
 从 [Releases](https://github.com/weironz/kurin/releases) 下载对应架构的

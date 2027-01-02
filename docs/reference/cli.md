@@ -302,6 +302,17 @@ kurin versions --json
 带包 create 的版本来源、升级策略、k3s embedded 版本。详见
 [Kubernetes 版本支持](kubernetes-versions.md)。
 
+## self-update（别名 `update`）
+
+```bash
+kurin self-update [--check] [--version v0.7.0] [--force]
+                  [--repo weironz/kurin] [--base-url URL] [--path FILE] [--json]
+```
+
+从 GitHub Releases（或 `--base-url` / `KURIN_BASE_URL` 指定的内网镜像）下载对应架构的
+`kurin-<arch>-linux-musl.tar.gz` 与 `.sha256`，校验 SHA-256 后同目录原子替换当前二进制。
+目标位于 `/usr/local/bin/kurin` 等 root 目录时使用 `sudo kurin self-update`。
+
 ## serve
 
 ```bash

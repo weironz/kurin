@@ -32,6 +32,10 @@ All notable changes to kurin. Format follows Keep a Changelog; semver.
     cluster**, **Configure / Replace Kubeconfig** modal, and reusable
     `EphemeralSshFields` in host-mutating modals when a cluster has no saved SSH
     credentials.
+- Built-in binary self-updater: `kurin self-update` (visible alias `kurin
+  update`) supporting `--check`, `--version`, `--force`, `--repo`,
+  `--base-url` (`KURIN_BASE_URL`), `--path`, and `--json`, with SHA-256
+  sidecar verification and atomic same-directory replacement.
 - Shared pure-`serde` wire DTO crate `crates/kurin-api` (`session`, `error`,
   `meta`, `clusters`, `operations`, `wizard`, `addons`, `packages`, and
   `events`/`PlanView` mirrors) usable on `wasm32-unknown-unknown`, `musl`,

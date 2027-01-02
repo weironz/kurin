@@ -37,6 +37,11 @@ semver.workspace = true
 tracing.workspace = true
 tempfile.workspace = true
 oci-spec = { version = "0.9", default-features = false, features = ["image"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+flate2 = "1"
+tar = "0.4"
+
 
 [dev-dependencies]
 async-trait.workspace = true
