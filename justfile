@@ -47,21 +47,21 @@ docs-matrix:
 build:
     cargo build --release
 
-# ── web (WP-55) ───────────────────────────────────────────────────────
+# ── ui (Dioxus 0.7 WASM + Desktop) ────────────────────────────────────
 
-# install the frontend toolchain dependencies
-web-install:
-    pnpm --dir web install --frozen-lockfile
+# build the pure-Rust WASM SPA; only the .gz copies are kept (rust-embed embeds those)
+web-build:
+    ./scripts/build-ui.sh
+    test -f crates/kurin-ui/dist/index.html.gz || (echo "crates/kurin-ui/dist/index.html.gz 缺失：UI 构建没有产出 gzip" >&2; exit 1)
+    echo "[web] crates/kurin-ui/dist: $(du -sh crates/kurin-ui/dist | cut -f1)"
 
-# build the SPA; only the .gz copies are kept (rust-embed embeds those)
-web-build: web-install
-    pnpm --dir web build
-    test -f web/dist/index.html.gz || (echo "web/dist/index.html.gz 缺失：前端构建没有产出 gzip" >&2; exit 1)
-    echo "[web] web/dist: $(du -sh web/dist | cut -f1)"
+# clippy check for the optional native desktop shell
+desktop-check:
+    cargo clippy -p kurin-ui --features desktop --all-targets -- -D warnings
 
-# regenerate the committed TypeScript DTO bindings (drift fails `just test`)
-ts-bindings:
-    KURIN_TS_BINDINGS_WRITE=1 cargo test -p kurin-server export_bindings -- --nocapture
+# build the optional native desktop shell binary
+desktop-build:
+    cargo build --release -p kurin-ui --features desktop
 # ── release (musl static) ─────────────────────────────────────────────
 
 # musl static binaries for both arch into release-dist/
@@ -85,7 +85,7 @@ release-musl:
         ( cd release-dist && sha256sum "kurin-$a-linux-musl.tar.gz" > "kurin-$a-linux-musl.tar.gz.sha256" )
         echo "[release] release-dist/kurin-$a-linux-musl.tar.gz"
     done
-    echo "[release] web/dist: $(du -sh web/dist | cut -f1)"
+    echo "[release] crates/kurin-ui/dist: $(du -sh crates/kurin-ui/dist | cut -f1)"
     for a in x86_64 aarch64; do
         echo "[release] $a binary: $(du -h release-dist/$a/kurin | cut -f1) ($(stat -c%s release-dist/$a/kurin) bytes)"
     done

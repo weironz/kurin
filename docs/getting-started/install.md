@@ -60,15 +60,24 @@ install -m755 kurin /usr/local/bin/kurin
 依赖：
 
 - Rust（当前 stable；仓库使用 edition 2021）
-- Node.js 22 + pnpm 9（仅构建 Web UI 需要）
+- `wasm32-unknown-unknown` target 与 `wasm-bindgen-cli`（与 `Cargo.lock` 同版本，仅构建 Web UI 需要）
+- `binaryen` / `wasm-opt`（可选，用于压缩 WASM 体积；CI 与 Docker 构建中必需）
 - `just`（可选，仓库自带 justfile）
+
+构建不再依赖 Node.js 或 pnpm。
 
 ```bash
 git clone https://github.com/weironz/kurin
 cd kurin
 
-# 构建前端（产物 web/dist 会被 rust-embed 编译进二进制）
+# 安装 WASM 构建工具（仅首次需要）
+rustup target add wasm32-unknown-unknown
+WBG_VER="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "|"/, ""); print; exit}' Cargo.lock)"
+cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
+
+# 构建纯 Rust Dioxus WASM UI（产物 crates/kurin-ui/dist 会被 rust-embed 编译进二进制）
 just web-build
+# 或：./scripts/build-ui.sh
 
 # CLI + UI
 cargo build --release -p kurin --features ui
@@ -79,6 +88,12 @@ cargo build --release -p kurin --features ui
 
 ```bash
 cargo build --release -p kurin
+```
+
+构建可选的原生桌面控制台（`kurin-ui --features desktop`）：
+
+```bash
+just desktop-build
 ```
 
 构建两个架构的静态 release 包：

@@ -1,8 +1,10 @@
 # Web UI
 
-`kurin serve` 在同一个二进制里启动 HTTP 服务并托管内嵌的前端（React SPA）。
-release 二进制默认包含 UI；源码构建需要 `--features ui` 和已构建的
-`web/dist`（见 [安装](install.md)）。
+`kurin serve` 在同一个二进制里启动 HTTP 服务并托管内嵌的纯 Rust Dioxus 0.7
+WASM 前端（`crates/kurin-ui`）。release 二进制默认包含 UI；源码构建需要
+`--features ui` 和已构建的 `crates/kurin-ui/dist`（见 [安装](install.md)）。
+如需本机原生窗口运行，也可单独构建桌面壳（`just desktop-build`，即
+`cargo build --release -p kurin-ui --features desktop`）。
 
 ## 启动
 

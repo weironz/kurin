@@ -1,8 +1,14 @@
 # Kurin Web UI 最终方案
 
-> **状态：定稿 v1.1（取代两份调研稿作为实施依据）**
-> **日期：2026-10-27**
+> **状态：定稿 v1.2（纯 Rust Dioxus 0.7 修订；v1.1 取代两份调研稿作为实施依据）**
+> **日期：2026-10-27（v1.2 修订于 2027-01）**
 > **代码基线：v0.4.0（`da2d4ba`）**
+>
+> **v1.2 修订（纯 Rust Dioxus 0.7 迁移）**：
+> 1. 前端由 `web/`（React/TS/Vite/Ant Design/pnpm）整体迁移至纯 Rust crate `crates/kurin-ui`（Dioxus 0.7），同一套页面代码同时支持 Web WASM（`--features web`）与可选原生桌面端（`--features desktop`）。
+> 2. 前后端不再使用 `ts-rs` 生成 TS 绑定，直接共享 `crates/kurin-api` 的 Rust DTO。
+> 3. 移除 Node.js/pnpm 依赖；`scripts/build-ui.sh` 负责 `cargo build --profile wasm-release --target wasm32-unknown-unknown`、`wasm-bindgen`、`wasm-opt -Oz --strip-debug`、8 位 SHA-256 哈希命名、根相对路径 `/assets/...` `index.html` 与 `gzip -9 -n` 预压缩，`rust-embed` 从 `crates/kurin-ui/dist/` 仅嵌入 `.gz` 文件。
+> 4. `Dockerfile` 简化为纯 Rust 单构建阶段（无 Node 阶段），CI 与发布流程改为安装 `wasm-bindgen-cli` 与 `binaryen`。
 >
 > **v1.1 修订**（与 [`docs/architecture/`](../architecture/README.md) 同步）：
 > 1. 创建集群改为**表单优先**：节点批量录入、连通性测试、addon 参数由 JSON Schema 自动生成表单；TOML 降为“高级 / 导出”（§8.1、§8.2）。

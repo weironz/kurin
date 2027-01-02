@@ -30,23 +30,22 @@ jobs:
             exit 1
           fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: pnpm
-        run: |
-          corepack enable
-          corepack prepare pnpm@9.15.9 --activate
       - uses: mlugg/setup-zig@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: just,cargo-zigbuild
-      - name: rust musl targets & musl-tools
+      - name: rust targets & build tools
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          sudo apt-get install -y --no-install-recommends musl-tools binaryen
+          rustup target add wasm32-unknown-unknown x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+      - name: install wasm-bindgen-cli
+        run: |
+          set -euo pipefail
+          WBG_VER="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "|"/, ""); print; exit}' Cargo.lock)"
+          test -n "$WBG_VER"
+          cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
       - name: musl static build (x86_64 native + aarch64 zig cross)
         run: just release-musl
       - name: publish GitHub release

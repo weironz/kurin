@@ -2,6 +2,7 @@
 *.swp
 target/tier0/
 release-dist/
+crates/kurin-ui/dist
 e2e/tier*/config*-*.toml
 e2e/tier*/config.toml
 
