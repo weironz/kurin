@@ -2,10 +2,10 @@
 #
 # kurin — CLI + embedded pure-Rust Dioxus WASM UI in one image.
 #
-#   docker build -t willdockerhub/kurin:0.6.1 .
-#   docker run --rm willdockerhub/kurin:0.6.1 --help
+#   docker build -t willdockerhub/kurin:0.7.0 .
+#   docker run --rm willdockerhub/kurin:0.7.0 --help
 #   docker run --rm -p 127.0.0.1:7080:7080 -v kurin-data:/data \
-#     willdockerhub/kurin:0.6.1 serve --listen 0.0.0.0:7080 --allow-insecure-http
+#     willdockerhub/kurin:0.7.0 serve --listen 0.0.0.0:7080 --allow-insecure-http
 #
 # The Dioxus WASM SPA is built in the pure-Rust `build` stage and embedded into
 # the binary by rust-embed (`--features ui`), so the runtime image is a single

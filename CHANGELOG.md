@@ -2,7 +2,7 @@
 
 All notable changes to kurin. Format follows Keep a Changelog; semver.
 
-## Unreleased
+## 0.7.0 - 2027-01-02
 
 ### Added
 - Minimal-privilege `kubeconfig`-only cluster adoption and monitoring (zero
