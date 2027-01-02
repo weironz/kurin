@@ -43,7 +43,7 @@
 | `ha/external` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `cni/calico` | ✅ | ✅ | — | ✅ | ✅ | ✅ |
 | `cni/flannel` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `cni/cilium` | ✅ | ✅ | — | ✅ | ✅ | ✅（K8s 1.33–1.36） |
+| `cni/cilium` | ✅ | ✅ | — | ✅ | ✅ | ✅（官方矩阵 K8s 1.33–1.36；1.37+ 告警放行） |
 | `cni/kube-ovn` | ✅ | ✅ | — | ✅ | ✅ | ✅ |
 | `cni/none` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 <!-- docs-matrix:end -->

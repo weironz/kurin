@@ -35,7 +35,7 @@ use crate::templates;
 
 /// cilium chart version the release pins; the images resolve to the
 /// same version through the artifact manifest.
-pub const CILIUM_VERSION: &str = "1.20.4";
+pub const CILIUM_VERSION: &str = "1.20.6";
 /// The release name the cilium CLI used too — a CLI-era cluster
 /// upgrades in place instead of leaving an orphaned release behind.
 const RELEASE: &str = "cilium";

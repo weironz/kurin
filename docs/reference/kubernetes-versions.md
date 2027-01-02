@@ -44,11 +44,11 @@ k3s: v1.37.1+k3s1 (embedded)
 
 ## CNI 与版本
 
-Cilium 1.20.4 的官方兼容范围是 Kubernetes **1.33–1.36**；默认 1.38.0 下
-`--cni cilium` 会在配置校验期明确拒绝。需要 Cilium 时显式用 1.36.x：
+Cilium 1.20.6 的官方 e2e 兼容矩阵为 Kubernetes **1.33–1.36**；`< 1.33`
+会在配置校验期拒绝，**1.37+**（含默认 1.38.0）会输出前向兼容告警后放行：
 
 ```bash
-kurin create cluster -f cluster.toml --kubernetes 1.36.6 --cni cilium
+kurin create cluster -f cluster.toml --kubernetes 1.37.4 --cni cilium
 ```
 
 calico / flannel / kube-ovn 不受此限制。

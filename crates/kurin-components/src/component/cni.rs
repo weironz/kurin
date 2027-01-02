@@ -159,13 +159,16 @@ impl Component for Cilium {
     }
 
     fn validate(&self, spec: &Cluster, d: &mut Diagnostics) {
-        // Cilium 1.20.4's official matrix is Kubernetes 1.31-1.36; 1.37
-        // changed the PartialObjectMetadata watch path it relies on.
-        if !(33..=36).contains(&spec.kubernetes_version.minor) {
+        let ver = crate::tasks::cni::cilium::CILIUM_VERSION;
+        if spec.kubernetes_version.minor < 33 {
             d.error(format!(
-                "Cilium 1.20.4 supports Kubernetes 1.33-1.36; {} is outside that range. \
-                 Use `--kubernetes 1.36.6` (or a base package for 1.36.x), \
-                 or wait for a Cilium release that supports 1.37+.",
+                "Cilium {ver} requires Kubernetes >= 1.33; {} is older.",
+                spec.kubernetes_version
+            ));
+        } else if spec.kubernetes_version.minor > 36 {
+            d.warn(format!(
+                "Cilium {ver}'s official e2e matrix is Kubernetes 1.33-1.36; \
+                 proceeding on {} with forward-compatibility warning.",
                 spec.kubernetes_version
             ));
         }
@@ -364,16 +367,28 @@ role = "worker"
     #[test]
     fn cilium_rejects_kubernetes_outside_its_support_matrix() {
         let mut c = spec("cilium");
-        c.kubernetes_version = semver::Version::parse("1.38.0").unwrap();
+        c.kubernetes_version = semver::Version::parse("1.32.0").unwrap();
         let mut d = Diagnostics::new("");
         Cilium.validate(&c, &mut d);
-        let err = d.first_error().expect("1.38 is rejected");
-        assert!(err.to_string().contains("1.33-1.36"), "{err}");
+        let err = d.first_error().expect("1.32 is rejected");
+        assert!(err.to_string().contains(">= 1.33"), "{err}");
 
         c.kubernetes_version = semver::Version::parse("1.36.6").unwrap();
         let mut d = Diagnostics::new("");
         Cilium.validate(&c, &mut d);
         assert!(d.is_clean(), "1.36.6 is supported");
+        assert!(d.warnings().is_empty(), "1.36.6 emits no warning");
+
+        c.kubernetes_version = semver::Version::parse("1.37.4").unwrap();
+        let mut d = Diagnostics::new("");
+        Cilium.validate(&c, &mut d);
+        assert!(d.is_clean(), "1.37.4 is allowed with warning");
+        assert_eq!(d.warnings().len(), 1);
+        assert!(
+            d.warnings()[0].contains("1.33-1.36"),
+            "{}",
+            d.warnings()[0]
+        );
     }
 
     #[test]

@@ -17,6 +17,7 @@
 | 4 | P2 | 优化 | `kubeadm` 模板未按 `node.internal_address` 固定 kubelet `--node-ip`；`containerd` 运行时未写入 `/etc/crictl.yaml` | 已修复 |
 | 5 | P2 | 优化 | `addons/local-path` 写死 `/opt/local-path-provisioner`，不支持通过 values 配置数据盘路径（如 `/data/local-pv`） | 已修复 |
 | 6 | P0 | Bug | `post/labels`（`crates/kurin-components/src/tasks/post.rs`）在 worker 节点上执行 `kubectl --kubeconfig /etc/kubernetes/admin.conf`，因 worker 无 `admin.conf` 必然失败 | 已修复 |
+| 7 | P1 | 优化 | 内置 Cilium 升级至 `1.20.6`，并将 K8s `1.37+` 校验策略由硬报错调整为前向兼容告警放行（`< 1.33` 仍拒绝） | 已修复（待实机验证） |
 
 ## 详细说明
 
@@ -81,6 +82,15 @@
   1. 将带 `labels` 节点的 `post/labels` 改为通过 control-plane 节点的 session（或统一在控制面节点为所有节点批量打 label，避免把 admin kubeconfig 需求路由到 worker）。
   2. 同时保留第 3 项对 `--dry-run --check` 在全新控制面尚无 `kubectl`/`admin.conf` 时的优雅降级（返回 `Drift::Drifted` 而非 hard error）。
   3. 增加单元测试：含 `labels` 的 worker 节点，`post/labels` 任务必须绑定到 control-plane 节点执行。
+
+### 7. [P1 优化] 内置 Cilium 升级至 `1.20.6` 并将 K8s `1.37+` 调整为告警放行
+
+- **背景**：AIS B200 试点集群运行 Kubernetes `v1.37.4`，用户要求将网络插件切换为 Cilium。原 `v0.6.1` 固定 Cilium `1.20.4`，并在 `Cilium::validate` 中将 `!(33..=36)` 直接硬报错拦截；上游最新稳定版为 `1.20.6`（`cilium-envoy 1.39.6-1797429936-be3ad306cce229ce1db92133f22896ce20ebaae8`），官方 e2e 矩阵仍标注 `1.33–1.36`（`1.21` 预发布版已列入 `1.37`），但 `1.20.x` 可在 `1.37` 上运行。
+- **改动**：
+  1. `crates/kurin-artifact/src/artifacts/manifest.json`：更新 `cilium-chart`、`cilium-image`、`cilium-operator-generic`、`cilium-envoy` 至 `1.20.6` / `1.39.6-...` 及对应真实 SHA256。
+  2. `crates/kurin-components/src/tasks/cni/cilium.rs`：`CILIUM_VERSION` 升至 `"1.20.6"`。
+  3. `crates/kurin-components/src/component/mod.rs`：`Diagnostics` 增加 `warn()` / `warnings()`（不置脏 `is_clean()`），`validate()` 通过 `tracing::warn!` 输出告警。
+  4. `crates/kurin-components/src/component/cni.rs`：`minor < 33` 保持硬报错，`minor > 36` 改为前向兼容告警放行；同步更新单测、快照与文档（`docs/reference/{configuration,kubernetes-versions,command-matrix}.md`）。
 
 ## 修复记录
 

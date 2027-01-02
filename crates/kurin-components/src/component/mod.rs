@@ -191,6 +191,7 @@ pub(crate) fn resolve_pause_image(sources: &kurin_core::run::ArtifactSources) ->
 pub struct Diagnostics {
     source: String,
     hints: Vec<String>,
+    warnings: Vec<String>,
 }
 
 impl Diagnostics {
@@ -200,6 +201,7 @@ impl Diagnostics {
         Diagnostics {
             source: source.into(),
             hints: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 
@@ -208,6 +210,17 @@ impl Diagnostics {
     /// snapshots guard it).
     pub fn error(&mut self, hint: impl Into<String>) {
         self.hints.push(hint.into());
+    }
+
+    /// Record a non-fatal warning; validation still succeeds when only
+    /// warnings are recorded.
+    pub fn warn(&mut self, hint: impl Into<String>) {
+        self.warnings.push(hint.into());
+    }
+
+    /// Non-fatal warnings recorded during this pass.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// True when no component found a problem.
@@ -594,6 +607,9 @@ pub fn validate(cluster: &Cluster) -> kurin_config::Result<()> {
         if component.enabled(cluster) {
             component.validate(cluster, &mut d);
         }
+    }
+    for w in d.warnings() {
+        tracing::warn!("{w}");
     }
     match d.first_error() {
         Some(err) => Err(err),
