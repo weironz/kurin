@@ -542,12 +542,7 @@ mod tests {
         }
 
         async fn file_sha256(&self, path: &str) -> Result<Option<String>> {
-            Ok(self
-                .files
-                .lock()
-                .unwrap()
-                .get(path)
-                .map(|b| sha256_hex(b)))
+            Ok(self.files.lock().unwrap().get(path).map(|b| sha256_hex(b)))
         }
 
         async fn service_active(&self, _name: &str) -> Result<bool> {

@@ -826,7 +826,8 @@ role = "control-plane"
 
     // Passing `--yes` (no SSH flags) must preserve existing `[ssh.auth]`.
     let args = parse(&["--yes"]);
-    let config = quick::build(Some(&path), &args, SaveDefault::File, false).expect("preserves auth");
+    let config =
+        quick::build(Some(&path), &args, SaveDefault::File, false).expect("preserves auth");
     assert!(
         config.warnings.is_empty(),
         "must not emit missing-credential warning: {:?}",
@@ -838,7 +839,9 @@ role = "control-plane"
         config.document
     );
     assert!(
-        config.document.contains("key-path = \"/home/ubuntu/.ssh/id_ed25519\""),
+        config
+            .document
+            .contains("key-path = \"/home/ubuntu/.ssh/id_ed25519\""),
         "{}",
         config.document
     );
@@ -887,10 +890,22 @@ role = "control-plane"
     let args = parse(&["--ssh-password-env", "NEW_SSH_PASS"]);
     let config =
         quick::build(Some(&path), &args, SaveDefault::File, false).expect("switches to password");
-    assert!(config.document.contains("method = \"password\""), "{}", config.document);
-    assert!(config.document.contains("NEW_SSH_PASS"), "{}", config.document);
+    assert!(
+        config.document.contains("method = \"password\""),
+        "{}",
+        config.document
+    );
+    assert!(
+        config.document.contains("NEW_SSH_PASS"),
+        "{}",
+        config.document
+    );
     assert!(!config.document.contains("key-path"), "{}", config.document);
-    assert!(!config.document.contains("passphrase"), "{}", config.document);
+    assert!(
+        !config.document.contains("passphrase"),
+        "{}",
+        config.document
+    );
     assert!(matches!(
         config.spec.nodes[0].ssh.auth,
         kurin_config::SshAuth::Password { .. }
@@ -902,9 +917,14 @@ role = "control-plane"
     let args = parse(&["--ssh-key", "/home/ubuntu/.ssh/other_key"]);
     let back =
         quick::build(Some(&pw_path), &args, SaveDefault::File, false).expect("switches to key");
-    assert!(back.document.contains("method = \"private_key\""), "{}", back.document);
     assert!(
-        back.document.contains("key-path = \"/home/ubuntu/.ssh/other_key\""),
+        back.document.contains("method = \"private_key\""),
+        "{}",
+        back.document
+    );
+    assert!(
+        back.document
+            .contains("key-path = \"/home/ubuntu/.ssh/other_key\""),
         "{}",
         back.document
     );

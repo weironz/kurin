@@ -269,7 +269,10 @@ impl Runner for KubectlApi {
                     let is_missing = err.is_missing_client_or_kubeconfig(kubeconfig);
                     // Do not let a missing client on a later anchor mask a
                     // real API/auth failure already seen on an earlier one.
-                    if is_missing && last.as_ref().is_some_and(|e| !is_missing_report(e, kubeconfig))
+                    if is_missing
+                        && last
+                            .as_ref()
+                            .is_some_and(|e| !is_missing_report(e, kubeconfig))
                     {
                         continue;
                     }
@@ -933,8 +936,7 @@ mod tests {
             )],
             seen.clone(),
         );
-        let cp2 =
-            ScriptedSession::new("cp2", vec![fail(127, "sh: 1: kubectl: not found")], seen);
+        let cp2 = ScriptedSession::new("cp2", vec![fail(127, "sh: 1: kubectl: not found")], seen);
         let api = KubectlApi::new(vec![cp1, cp2], Flavor::Kubeadm);
         let err = api
             .get_json(&ObjRef::new("v1", "Node", "w1"))
