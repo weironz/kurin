@@ -45,7 +45,7 @@ just desktop-check                                   # dioxus-desktop 目标 cli
 ```
 
 说明：
-- `crates/kurin-ui` 单测覆盖中英文 596 键与占位符对齐、8 个内置 `addons/*/values.schema.json` 解析、9 步向导门控/DTO、进度网格乱序防护与 10 万行日志模型性能；
+- `crates/kurin-ui` 单测覆盖中英文键与占位符对齐、9 个内置 `addons/*/values.schema.json` 解析、9 步向导门控/DTO、进度网格乱序防护与 10 万行日志模型性能；
 - 默认 `cargo test --workspace` 不需要 WebKitGTK，亦无需 Node.js / pnpm；
 - 端到端页面验收可直接构建并启动 `kurin serve --features ui`（或 `just web-build && cargo run -p kurin --features ui -- serve`），通过浏览器访问启动日志打印的一次性 `#token=` 链接验证登录、语言切换、集群列表/向导/详情（含 TOML 编辑器）与操作日志流。
 

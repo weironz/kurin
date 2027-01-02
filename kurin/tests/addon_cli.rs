@@ -321,6 +321,7 @@ fn list_without_a_config_lists_the_builtin_catalog() {
     for name in [
         "metrics-server",
         "ingress-nginx",
+        "envoy-gateway",
         "cert-manager",
         "local-path",
         "nfs-subdir",

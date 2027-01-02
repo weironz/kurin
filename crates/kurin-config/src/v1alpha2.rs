@@ -45,6 +45,7 @@ pub const BUILTIN_ADDONS: &[&str] = &[
     "local-path",
     "nfs-subdir",
     "ingress-nginx",
+    "envoy-gateway",
     "cert-manager",
     "metallb",
     "headlamp",

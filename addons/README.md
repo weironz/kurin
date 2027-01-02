@@ -26,6 +26,7 @@ image digests are pinned from upstream and re-verified by
 | `local-path` | storage | 0.0.31 | — (upstream manifests) | manifests |
 | `nfs-subdir` | storage | 4.0.2 | — (upstream manifests) | manifests |
 | `ingress-nginx` | ingress | 1.15.1 | ingress-nginx 4.15.1 | helm |
+| `envoy-gateway` | ingress | 1.10.1 | gateway-helm v1.10.1 (OCI) | helm |
 | `cert-manager` | security | 1.21.3 | cert-manager v1.21.3 (OCI) | helm |
 | `metallb` | networking | 0.16.1 | metallb 0.16.1 | helm |
 | `headlamp` | dashboard | 0.46.0 | headlamp 0.46.0 | helm |

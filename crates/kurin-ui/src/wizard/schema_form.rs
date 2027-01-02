@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_all_eight_real_addon_schemas() {
+    fn resolve_all_builtin_real_addon_schemas() {
         let cert = load_addon_schema("cert-manager");
         let cert_props = resolve_schema_node(&cert, &cert)
             .get("properties")
@@ -636,6 +636,18 @@ mod tests {
 
         let nfs = load_addon_schema("nfs-subdir");
         assert_eq!(nfs["properties"]["server"]["type"], "string");
+
+        let eg = load_addon_schema("envoy-gateway");
+        assert_eq!(
+            eg["properties"]["deployment"]["properties"]["replicas"]["type"],
+            "integer"
+        );
+        assert_eq!(eg["properties"]["gatewayClass"]["type"], "string");
+        assert_eq!(
+            eg["properties"]["topologyInjector"]["properties"]["enabled"]["type"],
+            "boolean"
+        );
+
         assert_eq!(nfs["properties"]["path"]["type"], "string");
         assert_eq!(nfs["properties"]["default-class"]["type"], "boolean");
     }

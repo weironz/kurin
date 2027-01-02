@@ -5,6 +5,7 @@ expression: "addon::render_list(&rows)"
 NAME                   VERSION  CATEGORY    STATUS     DESCRIPTION
 cert-manager           1.21.3   security    available  X.509 证书的签发与自动续期（ACME、自签、CA 等）
 demo                   1.2.3    other       disabled   A manifests addon for the WP-44 CLI fixtures
+envoy-gateway          1.10.1   ingress     available  基于 Gateway API 与 Envoy 的云原生流量网关控制器
 headlamp               0.46.0   dashboard   available  Kubernetes Web 控制台（只读插件式 UI）
 ingress-nginx          1.15.1   ingress     available  NGINX Ingress 控制器，通过 Ingress 暴露集群服务
 kube-prometheus-stack  0.94.2   monitoring  available  Prometheus Operator 全家桶：Prometheus、Alertmanager、Grafana 与默认告警规则

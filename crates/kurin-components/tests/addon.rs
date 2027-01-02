@@ -132,6 +132,7 @@ fn real_builtin_catalog_loads_and_validates_all_first_batch_addons() {
         catalog.names(),
         [
             "cert-manager",
+            "envoy-gateway",
             "headlamp",
             "ingress-nginx",
             "kube-prometheus-stack",
@@ -140,7 +141,7 @@ fn real_builtin_catalog_loads_and_validates_all_first_batch_addons() {
             "metrics-server",
             "nfs-subdir"
         ],
-        "the embedded catalog is exactly the first batch (WP-46)"
+        "the embedded catalog matches the built-in addons"
     );
     // Every static rule passes, and the embedded catalog agrees with a
     // fresh scan of the repository's addons/ directory.

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "envoy-gateway values",
+  "description": "envoy-gateway 常用参数 / common envoy-gateway parameters",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "replicas": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "default": 1,
+          "description": "控制面副本数 / number of Envoy Gateway controller replicas"
+        }
+      }
+    },
+    "gatewayClass": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "description": "安装后由 hook 创建的默认 GatewayClass 名称（如 eg）；留空则不创建 / default GatewayClass name created by the post-install hook (e.g. eg); empty creates none"
+    },
+    "topologyInjector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否启用数据面拓扑注入 Webhook / enable the proxy topology injector mutating webhook"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+# Built-in recommended values (03 §4.3): `zone == "cn"` switches both the
+# control plane (gateway / certgen / shutdownManager / ratelimit) and the
+# managed Envoy data plane to `docker.m.daocloud.io` with identical digests.
+# `gatewayClass` is a kurin-level value consumed by the post-install hook.
+{% if zone == "cn" %}
+global:
+  imageRegistry: docker.m.daocloud.io
+  images:
+    envoyProxy:
+      image: docker.m.daocloud.io/envoyproxy/envoy:distroless-v1.40.2
+{% endif %}

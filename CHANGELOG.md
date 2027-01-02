@@ -5,6 +5,12 @@ All notable changes to kurin. Format follows Keep a Changelog; semver.
 ## Unreleased
 
 ### Added
+- Built-in **`envoy-gateway` 1.10.1** addon (`addons/envoy-gateway/`, OCI chart
+  `oci://docker.io/envoyproxy/gateway-helm:v1.10.1`, namespace
+  `envoy-gateway-system`, `zone = "cn"` mirror parity via
+  `docker.m.daocloud.io` for chart + control plane + Envoy data plane +
+  ratelimit, optional `gatewayClass` post-install hook, and live Helm discovery
+  for both `envoy-gateway` and upstream `eg` releases).
 - Web UI administrator username + password authentication with online password
   management:
   - `kurin serve` supports initial credentials via `KURIN_ADMIN_USERNAME`

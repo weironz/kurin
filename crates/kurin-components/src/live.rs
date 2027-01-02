@@ -427,11 +427,19 @@ pub async fn discover_live_addons(
         }
     });
 
-    // Add live-discovered deployed Helm releases that match built-in addons.
+    // Add live-discovered deployed Helm releases that match built-in addons
+    // (including upstream's standard `eg` release name inside `envoy-gateway-system`).
     for (rel_name, (rev, namespace, installed_at)) in deployed {
-        if BUILTIN_ADDONS.contains(&rel_name.as_str()) && !inventory.contains_key(&rel_name) {
+        let addon_name = if BUILTIN_ADDONS.contains(&rel_name.as_str()) {
+            rel_name.as_str()
+        } else if rel_name == "eg" && namespace == "envoy-gateway-system" {
+            "envoy-gateway"
+        } else {
+            continue;
+        };
+        if !inventory.contains_key(addon_name) {
             inventory.insert(
-                rel_name.clone(),
+                addon_name.to_string(),
                 AddonRecord {
                     version: format!("helm-rev-{rev}"),
                     values_digest: "live-helm".to_string(),
@@ -959,22 +967,38 @@ role = "registry"
             )],
             kubeadm_cm: None,
             state_cm: None,
-            helm_secrets: Ok(vec![serde_json::json!({
-                "metadata": {
-                    "namespace": "ingress-nginx",
-                    "creationTimestamp": "2027-01-01T00:00:00Z",
-                    "labels": {
-                        "owner": "helm",
-                        "name": "ingress-nginx",
-                        "status": "deployed",
-                        "version": "3"
+            helm_secrets: Ok(vec![
+                serde_json::json!({
+                    "metadata": {
+                        "namespace": "ingress-nginx",
+                        "creationTimestamp": "2027-01-01T00:00:00Z",
+                        "labels": {
+                            "owner": "helm",
+                            "name": "ingress-nginx",
+                            "status": "deployed",
+                            "version": "3"
+                        }
                     }
-                }
-            })]),
+                }),
+                serde_json::json!({
+                    "metadata": {
+                        "namespace": "envoy-gateway-system",
+                        "creationTimestamp": "2027-01-01T00:00:00Z",
+                        "labels": {
+                            "owner": "helm",
+                            "name": "eg",
+                            "status": "deployed",
+                            "version": "1"
+                        }
+                    }
+                }),
+            ]),
             daemonsets: vec![serde_json::json!({ "metadata": { "name": "cilium" } })],
         };
         let addons = discover_live_addons(&api_ok).await;
         assert_eq!(addons["ingress-nginx"].version, "helm-rev-3");
+        assert_eq!(addons["envoy-gateway"].version, "helm-rev-1");
+        assert_eq!(addons["envoy-gateway"].release.as_deref(), Some("eg"));
         let live = inspect_live(&api_ok).await.expect("inspect ok");
         assert_eq!(live.cni, CniConfig::Cilium);
         assert_eq!(live.kubernetes_version, "1.38.0");
