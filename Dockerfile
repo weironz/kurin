@@ -1,31 +1,33 @@
 # syntax=docker/dockerfile:1
 #
-# kurin — CLI + embedded web UI in one image.
+# kurin — CLI + embedded pure-Rust Dioxus WASM UI in one image.
 #
 #   docker build -t willdockerhub/kurin:0.6.1 .
 #   docker run --rm willdockerhub/kurin:0.6.1 --help
 #   docker run --rm -p 127.0.0.1:7080:7080 -v kurin-data:/data \
 #     willdockerhub/kurin:0.6.1 serve --listen 0.0.0.0:7080 --allow-insecure-http
 #
-# The web SPA is built in the `web` stage and embedded into the binary by
-# rust-embed (`--features ui`), so the runtime image is a single executable.
+# The Dioxus WASM SPA is built in the pure-Rust `build` stage and embedded into
+# the binary by rust-embed (`--features ui`), so the runtime image is a single
+# executable.
 
-FROM node:22-bookworm-slim AS web
-WORKDIR /src/web
-RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY web/ ./
-RUN pnpm build
-
-FROM rust:1.99-bookworm AS build
+FROM rust:1-bookworm AS build
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends binaryen ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && rustup target add wasm32-unknown-unknown
+COPY Cargo.lock ./
+RUN WBG_VER="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "|"/, ""); print; exit}' Cargo.lock)" \
+ && test -n "$WBG_VER" \
+ && cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
+COPY Cargo.toml ./
 COPY crates ./crates
 COPY kurin ./kurin
 COPY addons ./addons
-COPY --from=web /src/web/dist ./web/dist
-RUN cargo build --release -p kurin --features ui
+COPY scripts/build-ui.sh ./scripts/build-ui.sh
+RUN ./scripts/build-ui.sh \
+ && cargo build --release -p kurin --features ui
 
 FROM debian:bookworm-slim
 RUN apt-get update \

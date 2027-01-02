@@ -1,0 +1,13 @@
+[application]
+name = "kurin-ui"
+default_platform = "web"
+
+[web.app]
+title = "kurin"
+
+[web.resource]
+style = []
+script = []
+
+[web.resource.dev]
+script = []

@@ -4,20 +4,53 @@
 
 | 工具 | 用途 |
 |---|---|
-| Rust（stable） | 编译 workspace |
-| Node.js 22 + pnpm 9 | 构建 Web UI |
+| Rust（stable） | 编译 workspace 及纯 Rust UI（`crates/kurin-ui`） |
+| `wasm32-unknown-unknown` target | 编译 Web WASM 产物 |
+| `wasm-bindgen-cli`（与 `Cargo.lock` 同版本） | 生成 WASM/JS 胶水代码 |
+| `binaryen`（`wasm-opt`） | 优化并压缩 WASM 体积（CI/Docker 必需，本地可选） |
+| GTK 3 / WebKit2GTK 4.1 开发库 | 仅编译可选桌面端（`--features desktop`）需要 |
 | `just` | 本地命令入口（可选） |
 | Docker | 构建镜像、制作 OS 包 |
 | multipass | e2e 虚拟机（可选） |
 
-## 前端
+构建不再依赖 Node.js、pnpm 或 `ts-rs`；前后端共享 `crates/kurin-api` DTO。
+
+安装 WASM 工具链：
 
 ```bash
-just web-install     # pnpm --dir web install --frozen-lockfile
-just web-build       # tsc + vite build，产物 web/dist
+rustup target add wasm32-unknown-unknown
+WBG_VER="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "|"/, ""); print; exit}' Cargo.lock)"
+cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
+# Debian / Ubuntu 安装 wasm-opt：
+sudo apt-get install -y --no-install-recommends binaryen
 ```
 
-`web/dist` 会被 rust-embed 编译进二进制；只构建 CLI 时不需要它。
+## 前端（纯 Rust Dioxus 0.7）
+
+```bash
+./scripts/build-ui.sh
+# 或：
+just web-build       # 运行 ./scripts/build-ui.sh，产物仅保留 crates/kurin-ui/dist/*.gz
+```
+
+`scripts/build-ui.sh` 会以 `wasm-release` profile 编译 `kurin-ui --features web`，执行
+`wasm-bindgen` 与 `wasm-opt -Oz --strip-debug`，按 SHA-256 为 JS / WASM / CSS 生成带哈希
+文件名，使用根相对路径 `/assets/...` 写入 `index.html`，最后用 `gzip -9 -n` 压缩并移除未压缩
+原文件。`crates/kurin-ui/dist/` 会被 `rust-embed` 嵌入 `kurin` 二进制；只构建 CLI 时不需要它。
+
+如需本地运行可选原生桌面端：
+
+```bash
+just desktop-check   # cargo clippy -p kurin-ui --features desktop --all-targets -- -D warnings
+just desktop-build   # cargo build --release -p kurin-ui --features desktop
+```
+
+Linux 编译桌面端前需安装：
+
+```bash
+sudo apt-get install -y --no-install-recommends \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+```
 
 ## 二进制
 
@@ -51,10 +84,11 @@ just fmt
 just fmt-check
 just clippy
 just clippy-ui
+just desktop-check
 just test
 ```
 
-`clippy-ui` 需要 `web/dist`（先 `just web-build`）。
+`clippy-ui` 需要 `crates/kurin-ui/dist`（先运行 `just web-build` 或 `./scripts/build-ui.sh`）。
 
 ## 生成物
 
@@ -63,7 +97,6 @@ just test
 | `just schema` | `docs/schema/cluster.v1alpha2.json` |
 | `just addon-schema` | `docs/schema/addon.v1alpha1.json` |
 | `just docs-matrix` | `docs/reference/command-matrix.md` 的 create cluster 表 |
-| `just ts-bindings` | Web 的 TypeScript DTO 绑定 |
 
 这些文件有漂移测试；修改对应 Rust 类型后重新生成并提交。
 
@@ -85,10 +118,11 @@ mdbook serve       # http://localhost:3000
 ## Docker
 
 ```bash
-docker build -t willdockerhub/kurin:0.4.0 .
+docker build -t willdockerhub/kurin:0.6.1 .
 ```
 
-多阶段构建：Node 构建前端 → Rust 编译 → Debian slim 运行。详见
+纯 Rust 多阶段构建：`rust:1-bookworm` 阶段执行 `./scripts/build-ui.sh` 与
+`cargo build --release -p kurin --features ui` → `debian:bookworm-slim` 运行（无 Node 阶段）。详见
 [Docker](../docker/README.md)。
 
 ## 相关
