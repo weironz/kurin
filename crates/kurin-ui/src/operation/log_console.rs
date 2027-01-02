@@ -12,10 +12,10 @@ use kurin_api::events::{Level, Stream, Timestamp};
 
 use crate::components::primitives::{Alert, Tag};
 use crate::i18n::{t, t_vars};
-use crate::operation::grid::{CLUSTER_COLUMN, TaskCellState};
+use crate::operation::grid::{TaskCellState, CLUSTER_COLUMN};
 use crate::operation::logmodel::{
-    LogFilter, LogMatch, LogRowKind, RowRef, RowState, RowView, is_group_open,
-    serialize_events_jsonl, serialize_events_log_text, split_highlight,
+    is_group_open, serialize_events_jsonl, serialize_events_log_text, split_highlight, LogFilter,
+    LogMatch, LogRowKind, RowRef, RowState, RowView,
 };
 use crate::operation::progress_grid::GridSelection;
 use crate::operation::TimelineHandle;
@@ -121,19 +121,31 @@ pub fn LogConsole(
             Some(_) => Some(CLUSTER_COLUMN.to_string()),
             None => {
                 let s = node_filter.read();
-                if s.is_empty() { None } else { Some(s.clone()) }
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s.clone())
+                }
             }
         };
         let stage = match cf.as_ref().map(|c| c.stage.as_str()) {
             Some(st) if !st.is_empty() => Some(st.to_string()),
             _ => {
                 let s = stage_filter.read();
-                if s.is_empty() { None } else { Some(s.clone()) }
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s.clone())
+                }
             }
         };
         let task = {
             let s = task_filter.read();
-            if s.is_empty() { None } else { Some(s.clone()) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.clone())
+            }
         };
         let min_level = {
             let s = level_filter.read();
@@ -220,7 +232,10 @@ pub fn LogConsole(
         if let Some(el) = viewport_el.peek().clone() {
             spawn(async move {
                 let _ = el
-                    .scroll(PixelsVector2D::new(0.0, max_scroll), ScrollBehavior::Instant)
+                    .scroll(
+                        PixelsVector2D::new(0.0, max_scroll),
+                        ScrollBehavior::Instant,
+                    )
                     .await;
             });
         }
@@ -240,7 +255,9 @@ pub fn LogConsole(
             }
             let (idx_opt, expanded_len) = {
                 let tl = timeline.0.borrow();
-                let flat = tl.log_model.flatten_log(&filter_snapshot, &next_open, false);
+                let flat = tl
+                    .log_model
+                    .flatten_log(&filter_snapshot, &next_open, false);
                 let idx = flat
                     .iter()
                     .position(|&rref| tl.log_model.resolve(rref).seq() == seq);
@@ -313,7 +330,10 @@ pub fn LogConsole(
             if let Some(el) = viewport_el.peek().clone() {
                 spawn(async move {
                     let _ = el
-                        .scroll(PixelsVector2D::new(0.0, max_scroll), ScrollBehavior::Instant)
+                        .scroll(
+                            PixelsVector2D::new(0.0, max_scroll),
+                            ScrollBehavior::Instant,
+                        )
                         .await;
                 });
             }
@@ -371,9 +391,10 @@ pub fn LogConsole(
                                 &[("reason", row.reason.as_deref().unwrap_or(""))],
                             ),
                             Some(st) => {
-                                let ms_str = row
-                                    .ms
-                                    .map_or_else(|| "—".to_string(), |m| format_precise_ms(m as f64));
+                                let ms_str = row.ms.map_or_else(
+                                    || "—".to_string(),
+                                    |m| format_precise_ms(m as f64),
+                                );
                                 t_vars(
                                     "logs.task.ended",
                                     &[("state", st.as_str()), ("ms", ms_str.as_str())],
@@ -384,10 +405,9 @@ pub fn LogConsole(
                     } else if row.row_kind == LogRowKind::OpState {
                         let st_str = row.state.map_or("", RowState::as_str);
                         Some(match row.reason.as_deref().filter(|s| !s.is_empty()) {
-                            Some(err) => t_vars(
-                                "logs.opstate.error",
-                                &[("state", st_str), ("error", err)],
-                            ),
+                            Some(err) => {
+                                t_vars("logs.opstate.error", &[("state", st_str), ("error", err)])
+                            }
                             None => t_vars("logs.opstate", &[("state", st_str)]),
                         })
                     } else {

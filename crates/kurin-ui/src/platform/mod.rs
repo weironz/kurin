@@ -306,7 +306,11 @@ fn extract_origin(url: &str) -> String {
     let authority_end = after_scheme
         .find(['/', '?', '#'])
         .unwrap_or(after_scheme.len());
-    format!("{}{}", &url[..scheme_end + 3], &after_scheme[..authority_end])
+    format!(
+        "{}{}",
+        &url[..scheme_end + 3],
+        &after_scheme[..authority_end]
+    )
 }
 
 /// Normalize a server base URL by trimming whitespace and trailing slashes.
@@ -517,9 +521,18 @@ mod tests {
 
     #[test]
     fn extract_hash_token_cases() {
-        assert_eq!(extract_hash_token("#token=abc123"), Some("abc123".to_string()));
-        assert_eq!(extract_hash_token("#token=a%2Bb%3Dc"), Some("a+b=c".to_string()));
-        assert_eq!(extract_hash_token("#token=xyz&foo=bar"), Some("xyz".to_string()));
+        assert_eq!(
+            extract_hash_token("#token=abc123"),
+            Some("abc123".to_string())
+        );
+        assert_eq!(
+            extract_hash_token("#token=a%2Bb%3Dc"),
+            Some("a+b=c".to_string())
+        );
+        assert_eq!(
+            extract_hash_token("#token=xyz&foo=bar"),
+            Some("xyz".to_string())
+        );
         assert_eq!(extract_hash_token("#token="), None);
         assert_eq!(extract_hash_token("#other=abc"), None);
         assert_eq!(extract_hash_token(""), None);
@@ -533,11 +546,17 @@ mod tests {
         );
         assert_eq!(
             parse_token_input("http://127.0.0.1:7080/#token=my%20tok"),
-            (Some("http://127.0.0.1:7080".to_string()), "my tok".to_string())
+            (
+                Some("http://127.0.0.1:7080".to_string()),
+                "my tok".to_string()
+            )
         );
         assert_eq!(
             parse_token_input("https://kurin.example.com:8443/ui?a=1#token=sec42"),
-            (Some("https://kurin.example.com:8443".to_string()), "sec42".to_string())
+            (
+                Some("https://kurin.example.com:8443".to_string()),
+                "sec42".to_string()
+            )
         );
         assert_eq!(
             parse_token_input("#token=only-hash"),
@@ -563,7 +582,10 @@ mod tests {
         assert!(parser.feed(":ping\n\n").is_empty());
         assert!(parser.feed("id: 7\r\nda").is_empty());
         let events = parser.feed("ta: {\"seq\":7,\"kind\":\"log\"}\r\n\r\n");
-        assert_eq!(events, vec![(Some(7), "{\"seq\":7,\"kind\":\"log\"}".to_string())]);
+        assert_eq!(
+            events,
+            vec![(Some(7), "{\"seq\":7,\"kind\":\"log\"}".to_string())]
+        );
         let multi = parser.feed("id: 8\ndata: line1\ndata: line2\n\n");
         assert_eq!(multi, vec![(Some(8), "line1\nline2".to_string())]);
     }

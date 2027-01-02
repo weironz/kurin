@@ -2,7 +2,10 @@
 
 use kurin_api::events::Envelope as ApiEnvelope;
 use kurin_api::PlanView as ApiPlanView;
-use kurin_core::events::{Body as CoreBody, Envelope as CoreEnvelope, Level, OpKind, OpResult, Stream, Timestamp, ENVELOPE_VERSION};
+use kurin_core::events::{
+    Body as CoreBody, Envelope as CoreEnvelope, Level, OpKind, OpResult, Stream, Timestamp,
+    ENVELOPE_VERSION,
+};
 use kurin_ops::{DriftView, PhaseView, PlanView as OpsPlanView, TaskView};
 
 #[test]
@@ -127,7 +130,12 @@ fn every_core_event_body_variant_roundtrips_through_kurin_api() {
         let back_to_core: CoreEnvelope =
             serde_json::from_value(api_json).expect("deserialize back to core envelope");
         let back_json = serde_json::to_value(&back_to_core).expect("re-serialize core envelope");
-        assert_eq!(back_json, core_json, "roundtrip mismatch for {}", core_env.kind());
+        assert_eq!(
+            back_json,
+            core_json,
+            "roundtrip mismatch for {}",
+            core_env.kind()
+        );
     }
     assert_eq!(seen.len(), 13, "expected all 13 Body variants: {seen:?}");
 }

@@ -80,7 +80,9 @@ pub async fn wait_for_operation(id: &str) -> Result<OperationView, ClientApiErro
     }
     match last {
         Some(op) => Ok(op),
-        None => Err(ClientApiError::network("operation polling produced no result")),
+        None => Err(ClientApiError::network(
+            "operation polling produced no result",
+        )),
     }
 }
 
@@ -164,8 +166,8 @@ pub fn BasicStep(
 ) -> Element {
     let current = form.read().clone();
     let is_k3s = current.distribution == "k3s";
-    let name_invalid = !current.name.is_empty()
-        && !crate::wizard::model::is_valid_cluster_name(&current.name);
+    let name_invalid =
+        !current.name.is_empty() && !crate::wizard::model::is_valid_cluster_name(&current.name);
 
     let mut k8s_versions: Vec<(String, String)> = meta
         .as_ref()
@@ -396,20 +398,21 @@ pub fn NodesStep(form: Signal<WizardForm>) -> Element {
                             let new_rows: Vec<NodeRow> = parsed
                                 .nodes
                                 .into_iter()
-                                .map(|n| build_node_row(&n.name, &n.address, parse_role_to_form(&n.role)))
+                                .map(|n| {
+                                    build_node_row(&n.name, &n.address, parse_role_to_form(&n.role))
+                                })
                                 .collect();
                             form.write().nodes.extend(new_rows);
                             bulk.set(String::new());
                         }
                         Err(err) => {
-                            let msg = first_diagnostic_message(&err)
-                                .unwrap_or_else(|| {
-                                    if err.message.is_empty() {
-                                        t("wizard.nodes.bulkError")
-                                    } else {
-                                        err.message
-                                    }
-                                });
+                            let msg = first_diagnostic_message(&err).unwrap_or_else(|| {
+                                if err.message.is_empty() {
+                                    t("wizard.nodes.bulkError")
+                                } else {
+                                    err.message
+                                }
+                            });
                             bulk_error.set(Some(msg));
                         }
                     }
@@ -1326,11 +1329,7 @@ pub struct ReviewState {
 }
 
 #[component]
-pub fn ReviewStep(
-    form: Signal<WizardForm>,
-    toml: String,
-    state: Signal<ReviewState>,
-) -> Element {
+pub fn ReviewStep(form: Signal<WizardForm>, toml: String, state: Signal<ReviewState>) -> Element {
     let snap = state.read().clone();
     let failed = snap.precheck.as_ref().map(|p| p.failed).unwrap_or(0);
     let warned = snap.precheck.as_ref().map(|p| p.warned).unwrap_or(0);

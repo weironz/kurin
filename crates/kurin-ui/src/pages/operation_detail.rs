@@ -106,28 +106,24 @@ fn OperationDetailBody(id: String) -> Element {
                 not_found.set(false);
                 load_error.set(None);
 
-                let op = match api_fetch_json::<OperationView>(
-                    HttpMethod::Get,
-                    &detail_path,
-                    &[],
-                    None,
-                )
-                .await
-                {
-                    Ok(view) => view,
-                    Err(err) => {
-                        if !alive.get() {
+                let op =
+                    match api_fetch_json::<OperationView>(HttpMethod::Get, &detail_path, &[], None)
+                        .await
+                    {
+                        Ok(view) => view,
+                        Err(err) => {
+                            if !alive.get() {
+                                return;
+                            }
+                            if err.status == 404 {
+                                not_found.set(true);
+                            } else {
+                                load_error.set(Some(err.message));
+                            }
+                            loading.set(false);
                             return;
                         }
-                        if err.status == 404 {
-                            not_found.set(true);
-                        } else {
-                            load_error.set(Some(err.message));
-                        }
-                        loading.set(false);
-                        return;
-                    }
-                };
+                    };
                 if !alive.get() {
                     return;
                 }
@@ -226,13 +222,8 @@ fn OperationDetailBody(id: String) -> Element {
             let sse_slot = Rc::clone(&sse_slot);
             let alive = Rc::clone(&alive);
             spawn(async move {
-                if let Ok(view) = api_fetch_json::<OperationView>(
-                    HttpMethod::Get,
-                    &detail_path,
-                    &[],
-                    None,
-                )
-                .await
+                if let Ok(view) =
+                    api_fetch_json::<OperationView>(HttpMethod::Get, &detail_path, &[], None).await
                 {
                     if !alive.get() {
                         return;
@@ -262,7 +253,9 @@ fn OperationDetailBody(id: String) -> Element {
                 earlier_exhausted.set(true);
                 return;
             }
-            let after = min_seq.saturating_sub(1).saturating_sub(HISTORY_PAGE_LIMIT as u64);
+            let after = min_seq
+                .saturating_sub(1)
+                .saturating_sub(HISTORY_PAGE_LIMIT as u64);
             let limit = (min_seq - 1 - after).max(1) as usize;
             let encoded = percent_encode(&id);
             let logs_path = format!("/operations/{encoded}/logs");
@@ -373,10 +366,8 @@ fn OperationDetailBody(id: String) -> Element {
                             return;
                         }
                         detail.set(Some(view));
-                        action_notice.set(Some((
-                            "success".to_string(),
-                            t("operation.cancel.success"),
-                        )));
+                        action_notice
+                            .set(Some(("success".to_string(), t("operation.cancel.success"))));
                         cancel_modal_open.set(false);
                         bump(refetch_tick);
                     }

@@ -188,7 +188,10 @@ mod tests {
         assert_eq!(format_bytes(1024), "1.0 KB");
         assert_eq!(format_bytes(1536), "1.5 KB");
         assert_eq!(format_bytes(1024 * 1024 * 120), "120 MB");
-        assert_eq!(format_bytes(1024 * 1024 * 1024 + 100 * 1024 * 1024), "1.1 GB");
+        assert_eq!(
+            format_bytes(1024 * 1024 * 1024 + 100 * 1024 * 1024),
+            "1.1 GB"
+        );
     }
 
     #[test]
@@ -206,11 +209,20 @@ mod tests {
         let end = "2026-10-27T08:22:45.412Z";
         let start_ms = parse_rfc3339_ms(start).unwrap();
         assert!(parse_rfc3339_ms("invalid").is_none());
-        assert_eq!(format_duration_between(Some(start), Some(end)), Some("1m 42s".to_string()));
+        assert_eq!(
+            format_duration_between(Some(start), Some(end)),
+            Some("1m 42s".to_string())
+        );
         assert_eq!(format_duration_between(Some(start), None), None);
         assert_eq!(format_duration_between(None, Some(end)), None);
-        assert_eq!(format_duration_since(Some(start), start_ms + 45_000), Some("45s".to_string()));
-        assert_eq!(format_duration_since(Some(start), start_ms + 7_380_000), Some("2h 3m".to_string()));
+        assert_eq!(
+            format_duration_since(Some(start), start_ms + 45_000),
+            Some("45s".to_string())
+        );
+        assert_eq!(
+            format_duration_since(Some(start), start_ms + 7_380_000),
+            Some("2h 3m".to_string())
+        );
     }
 
     #[test]

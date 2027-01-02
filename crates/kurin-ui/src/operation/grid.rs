@@ -158,9 +158,7 @@ impl GridModel {
 
     /// Whether any task in the grid is currently in `Warn` or `Failed` state.
     pub fn has_warning_or_error(&self) -> bool {
-        self.cells
-            .iter()
-            .any(|c| c.worst >= TaskCellState::Warn)
+        self.cells.iter().any(|c| c.worst >= TaskCellState::Warn)
     }
 
     /// Apply an event envelope to the grid. Returns `true` if a task lifecycle event touched the grid.
@@ -404,7 +402,10 @@ mod tests {
                 message: "retrying mirror".to_string(),
             },
         )));
-        assert_eq!(grid.task("bootstrap/pkg@cp-1").unwrap().state, TaskCellState::Warn);
+        assert_eq!(
+            grid.task("bootstrap/pkg@cp-1").unwrap().state,
+            TaskCellState::Warn
+        );
 
         assert!(grid.apply_event(&env(
             5,
@@ -427,7 +428,10 @@ mod tests {
         let failed = grid.task("bootstrap/pkg@cp-1").unwrap();
         assert_eq!(failed.state, TaskCellState::Failed);
         assert_eq!(failed.reason.as_deref(), Some("boom"));
-        assert_eq!(grid.cell("bootstrap", "cp-1").unwrap().worst, TaskCellState::Failed);
+        assert_eq!(
+            grid.cell("bootstrap", "cp-1").unwrap().worst,
+            TaskCellState::Failed
+        );
     }
 
     #[test]
@@ -464,7 +468,10 @@ mod tests {
                 ms: 400,
             },
         ));
-        assert_eq!(grid.cell("bootstrap", "w-1").unwrap().worst, TaskCellState::Done);
+        assert_eq!(
+            grid.cell("bootstrap", "w-1").unwrap().worst,
+            TaskCellState::Done
+        );
         assert_eq!(grid.cell("bootstrap", "w-1").unwrap().tasks.len(), 3);
 
         // Cluster-level task (no `@`, empty node) lands in CLUSTER_COLUMN ("—").
@@ -479,6 +486,9 @@ mod tests {
         let cluster_cell = grid.cell("addons", CLUSTER_COLUMN).unwrap();
         assert_eq!(cluster_cell.worst, TaskCellState::Warn);
         assert_eq!(cluster_cell.tasks.len(), 1);
-        assert_eq!(grid.nodes, vec!["w-1".to_string(), CLUSTER_COLUMN.to_string()]);
+        assert_eq!(
+            grid.nodes,
+            vec!["w-1".to_string(), CLUSTER_COLUMN.to_string()]
+        );
     }
 }

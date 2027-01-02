@@ -64,7 +64,9 @@ pub fn OperationsPage() -> Element {
                 ("kind", kind.as_str()),
                 ("state", state.as_str()),
             ];
-            match api_fetch_json::<OperationList>(HttpMethod::Get, "/operations", &query, None).await {
+            match api_fetch_json::<OperationList>(HttpMethod::Get, "/operations", &query, None)
+                .await
+            {
                 Ok(list) => {
                     operations.set(list.operations);
                     error_msg.set(None);

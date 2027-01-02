@@ -68,7 +68,9 @@ impl OperationEventStore {
                 prepended: false,
             };
         }
-        let pos = self.events.partition_point(|existing| existing.seq < ev.seq);
+        let pos = self
+            .events
+            .partition_point(|existing| existing.seq < ev.seq);
         self.events.insert(pos, ev);
         InsertResult {
             added: 1,
@@ -153,7 +155,7 @@ fn merge_sorted(a: Vec<Envelope>, b: Vec<Envelope>) -> Vec<Envelope> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kurin_api::events::{Body, ENVELOPE_VERSION, Level, Stream, Timestamp};
+    use kurin_api::events::{Body, Level, Stream, Timestamp, ENVELOPE_VERSION};
 
     fn log_env(seq: u64, line: &str) -> Envelope {
         Envelope {
@@ -183,14 +185,32 @@ mod tests {
         assert_eq!(store.max_seq(), 0);
 
         let r1 = store.insert([log_env(1, "a"), log_env(2, "b"), log_env(3, "c")]);
-        assert_eq!(r1, InsertResult { added: 3, prepended: false });
+        assert_eq!(
+            r1,
+            InsertResult {
+                added: 3,
+                prepended: false
+            }
+        );
         assert_eq!(store.min_seq(), 1);
         assert_eq!(store.max_seq(), 3);
 
         let r2 = store.insert([log_env(4, "d"), log_env(5, "e")]);
-        assert_eq!(r2, InsertResult { added: 2, prepended: false });
+        assert_eq!(
+            r2,
+            InsertResult {
+                added: 2,
+                prepended: false
+            }
+        );
         assert_eq!(seqs(&store), vec![1, 2, 3, 4, 5]);
-        assert_eq!(store.insert_one(log_env(6, "f")), InsertResult { added: 1, prepended: false });
+        assert_eq!(
+            store.insert_one(log_env(6, "f")),
+            InsertResult {
+                added: 1,
+                prepended: false
+            }
+        );
         assert_eq!(seqs(&store), vec![1, 2, 3, 4, 5, 6]);
     }
 
@@ -199,13 +219,22 @@ mod tests {
         let mut store = OperationEventStore::new();
         assert_eq!(
             store.insert([log_env(1, "first"), log_env(1, "dup"), log_env(3, "three")]),
-            InsertResult { added: 2, prepended: false }
+            InsertResult {
+                added: 2,
+                prepended: false
+            }
         );
         assert_eq!(
             store.insert([log_env(1, "dup-again"), log_env(3, "dup-three")]),
-            InsertResult { added: 0, prepended: false }
+            InsertResult {
+                added: 0,
+                prepended: false
+            }
         );
-        assert_eq!(store.insert_one(log_env(3, "dup-one")), InsertResult::default());
+        assert_eq!(
+            store.insert_one(log_env(3, "dup-one")),
+            InsertResult::default()
+        );
         assert_eq!(seqs(&store), vec![1, 3]);
         match &store.events()[0].body {
             Body::Log { line, .. } => assert_eq!(line, "first"),
@@ -219,13 +248,25 @@ mod tests {
         let _ = store.insert([log_env(10, "t10"), log_env(20, "t20")]);
 
         let r = store.insert([log_env(15, "t15"), log_env(5, "t5"), log_env(25, "t25")]);
-        assert_eq!(r, InsertResult { added: 3, prepended: true });
+        assert_eq!(
+            r,
+            InsertResult {
+                added: 3,
+                prepended: true
+            }
+        );
         assert_eq!(seqs(&store), vec![5, 10, 15, 20, 25]);
         assert_eq!(store.min_seq(), 5);
         assert_eq!(store.max_seq(), 25);
 
         let r_one = store.insert_one(log_env(1, "t1"));
-        assert_eq!(r_one, InsertResult { added: 1, prepended: true });
+        assert_eq!(
+            r_one,
+            InsertResult {
+                added: 1,
+                prepended: true
+            }
+        );
         assert_eq!(seqs(&store), vec![1, 5, 10, 15, 20, 25]);
     }
 
@@ -233,7 +274,13 @@ mod tests {
     fn unsorted_initial_batch_is_sorted_without_prepend() {
         let mut store = OperationEventStore::new();
         let r = store.insert([log_env(3, "c"), log_env(1, "a"), log_env(2, "b")]);
-        assert_eq!(r, InsertResult { added: 3, prepended: false });
+        assert_eq!(
+            r,
+            InsertResult {
+                added: 3,
+                prepended: false
+            }
+        );
         assert_eq!(seqs(&store), vec![1, 2, 3]);
     }
 }

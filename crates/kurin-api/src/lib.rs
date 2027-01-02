@@ -43,7 +43,9 @@ mod tests {
 
     use serde_json::json;
 
-    use super::events::{Body, Envelope, Level, OpKind, OpResult, Stream, Timestamp, ENVELOPE_VERSION};
+    use super::events::{
+        Body, Envelope, Level, OpKind, OpResult, Stream, Timestamp, ENVELOPE_VERSION,
+    };
     use super::*;
 
     #[test]
@@ -153,10 +155,7 @@ mod tests {
         assert_eq!(env.kind(), "op-started");
         let env_json = serde_json::to_value(&env).unwrap();
         assert_eq!(env_json["body"]["type"], "op-started");
-        assert_eq!(
-            serde_json::from_value::<Envelope>(env_json).unwrap(),
-            env
-        );
+        assert_eq!(serde_json::from_value::<Envelope>(env_json).unwrap(), env);
 
         let finished = Body::OpFinished {
             result: OpResult::Succeeded,

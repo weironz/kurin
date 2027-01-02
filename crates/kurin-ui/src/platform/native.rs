@@ -251,7 +251,12 @@ fn locale_file_path() -> Option<PathBuf> {
     if home.trim().is_empty() {
         return None;
     }
-    Some(PathBuf::from(home).join(".config").join("kurin").join("ui-locale"))
+    Some(
+        PathBuf::from(home)
+            .join(".config")
+            .join("kurin")
+            .join("ui-locale"),
+    )
 }
 
 pub fn load_locale() -> Option<String> {

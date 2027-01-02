@@ -192,10 +192,7 @@ fn SchemaObjectFields(
     let Some(props) = schema.get("properties").and_then(Value::as_object) else {
         return rsx! {};
     };
-    let entries: Vec<(String, Value)> = props
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let entries: Vec<(String, Value)> = props.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
 
     rsx! {
         div { class: "form",
@@ -280,10 +277,7 @@ fn SchemaFieldNode(
                 Value::Object(Map::new())
             };
             let on_obj_change = EventHandler::new(move |next: Value| {
-                let empty = next
-                    .as_object()
-                    .map(Map::is_empty)
-                    .unwrap_or(true);
+                let empty = next.as_object().map(Map::is_empty).unwrap_or(true);
                 if empty {
                     on_change.call(None);
                 } else {
@@ -485,10 +479,8 @@ fn SchemaFieldNode(
         }
         _ => {
             // String (with optional enum) or fallback text field.
-            let enum_options: Option<Vec<String>> = schema
-                .get("enum")
-                .and_then(Value::as_array)
-                .map(|arr| {
+            let enum_options: Option<Vec<String>> =
+                schema.get("enum").and_then(Value::as_array).map(|arr| {
                     arr.iter()
                         .filter_map(|v| v.as_str().map(ToString::to_string))
                         .collect()
@@ -583,8 +575,8 @@ mod tests {
             "{}/../../addons/{addon}/values.schema.json",
             env!("CARGO_MANIFEST_DIR")
         );
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid json in {path}: {e}"))
     }
 
@@ -598,7 +590,10 @@ mod tests {
         assert!(cert_props.is_empty());
 
         let headlamp = load_addon_schema("headlamp");
-        let hl_props = headlamp.get("properties").and_then(Value::as_object).unwrap();
+        let hl_props = headlamp
+            .get("properties")
+            .and_then(Value::as_object)
+            .unwrap();
         assert_eq!(hl_props["replicaCount"]["type"], "integer");
         assert_eq!(hl_props["replicaCount"]["minimum"], 1);
         assert_eq!(hl_props["replicaCount"]["maximum"], 4);
@@ -620,14 +615,20 @@ mod tests {
         assert_eq!(raw_grafana["$ref"], "#/$defs/grafana");
         let resolved_grafana = resolve_schema_node(&prom, raw_grafana);
         assert_eq!(resolved_grafana["type"], "object");
-        assert_eq!(resolved_grafana["properties"]["adminPassword"]["type"], "string");
+        assert_eq!(
+            resolved_grafana["properties"]["adminPassword"]["type"],
+            "string"
+        );
 
         let local_path = load_addon_schema("local-path");
         assert_eq!(local_path["properties"]["default-class"]["type"], "boolean");
 
         let metallb = load_addon_schema("metallb");
         assert_eq!(metallb["properties"]["addresses"]["type"], "array");
-        assert_eq!(metallb["properties"]["addresses"]["items"]["type"], "string");
+        assert_eq!(
+            metallb["properties"]["addresses"]["items"]["type"],
+            "string"
+        );
 
         let metrics = load_addon_schema("metrics-server");
         assert_eq!(metrics["properties"]["replicas"]["type"], "integer");

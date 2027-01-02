@@ -1,10 +1,7 @@
 use dioxus::prelude::*;
 
 #[component]
-pub fn Tag(
-    #[props(default = "default".to_string())] color: String,
-    children: Element,
-) -> Element {
+pub fn Tag(#[props(default = "default".to_string())] color: String, children: Element) -> Element {
     let class = match color.as_str() {
         "green" => "tag tag-green",
         "red" => "tag tag-red",

@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use kurin_api::events::{Body, Envelope, Level, OpResult, Stream, Timestamp};
 
-use crate::operation::grid::{CLUSTER_COLUMN, TaskCellState, parse_task_key};
+use crate::operation::grid::{parse_task_key, TaskCellState, CLUSTER_COLUMN};
 use crate::utils::format::format_precise_ms;
 
 /// Visual row kind rendered in the log console.
@@ -828,9 +828,7 @@ impl LogModel {
                         Some(self.groups[g].task_id.clone())
                     }
                     RowRef::Entry(idx) => match &self.entries[idx] {
-                        LogEntry::Row(row) => {
-                            row.group_idx.map(|g| self.groups[g].task_id.clone())
-                        }
+                        LogEntry::Row(row) => row.group_idx.map(|g| self.groups[g].task_id.clone()),
                         LogEntry::Group(g) => Some(self.groups[*g].task_id.clone()),
                     },
                 };
@@ -854,9 +852,7 @@ impl LogModel {
                         Some(self.groups[g].task_id.clone())
                     }
                     RowRef::Entry(idx) => match &self.entries[idx] {
-                        LogEntry::Row(row) => {
-                            row.group_idx.map(|g| self.groups[g].task_id.clone())
-                        }
+                        LogEntry::Row(row) => row.group_idx.map(|g| self.groups[g].task_id.clone()),
                         LogEntry::Group(g) => Some(self.groups[*g].task_id.clone()),
                     },
                 };
@@ -923,11 +919,7 @@ impl LogModel {
 }
 
 /// Group expansion rule: manual override wins; otherwise failed groups auto-open.
-pub fn is_group_open(
-    group: &TaskGroup,
-    manual: &HashMap<String, bool>,
-    all_open: bool,
-) -> bool {
+pub fn is_group_open(group: &TaskGroup, manual: &HashMap<String, bool>, all_open: bool) -> bool {
     if all_open {
         return true;
     }
@@ -1023,9 +1015,7 @@ fn contains_ci(haystack: &str, needle_lower: &str) -> bool {
         if nb.len() > hb.len() {
             return false;
         }
-        return hb
-            .windows(nb.len())
-            .any(|w| w.eq_ignore_ascii_case(nb));
+        return hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb));
     }
     haystack.to_lowercase().contains(needle_lower)
 }
@@ -1189,14 +1179,18 @@ pub fn serialize_events_log_text(events: &[Envelope]) -> String {
                 "-",
                 format!("started {kind} cluster={cluster} kurin={kurin} plan={plan_fingerprint}"),
             ),
-            Body::PhaseStarted { phase } => ("PHASE", "-", phase.as_str(), "phase started".to_string()),
+            Body::PhaseStarted { phase } => {
+                ("PHASE", "-", phase.as_str(), "phase started".to_string())
+            }
             Body::PhaseDone { phase, ms } => (
                 "PHASE",
                 "-",
                 phase.as_str(),
                 format!("phase done in {}", format_precise_ms(*ms as f64)),
             ),
-            Body::TaskStart { key, node, .. } => ("INFO", node.as_str(), key.as_str(), "started".to_string()),
+            Body::TaskStart { key, node, .. } => {
+                ("INFO", node.as_str(), key.as_str(), "started".to_string())
+            }
             Body::TaskSkipped {
                 key, node, reason, ..
             } => (
@@ -1211,9 +1205,12 @@ pub fn serialize_events_log_text(events: &[Envelope]) -> String {
                 key.as_str(),
                 format!("done in {}", format_precise_ms(*ms as f64)),
             ),
-            Body::TaskReconciled { key, node, .. } => {
-                ("RECON", node.as_str(), key.as_str(), "reconciled".to_string())
-            }
+            Body::TaskReconciled { key, node, .. } => (
+                "RECON",
+                node.as_str(),
+                key.as_str(),
+                "reconciled".to_string(),
+            ),
             Body::TaskFailed {
                 key, node, reason, ..
             } => ("FAIL", node.as_str(), key.as_str(), reason.clone()),
@@ -1244,7 +1241,11 @@ pub fn serialize_events_log_text(events: &[Envelope]) -> String {
                     None => format!("{kind} {name}"),
                 };
                 let detail = if status.is_empty() {
-                    if *ready { "ready" } else { "not ready" }
+                    if *ready {
+                        "ready"
+                    } else {
+                        "not ready"
+                    }
                 } else {
                     status.as_str()
                 };
@@ -1289,7 +1290,7 @@ fn level_upper(level: Level) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kurin_api::events::{ENVELOPE_VERSION, OpKind};
+    use kurin_api::events::{OpKind, ENVELOPE_VERSION};
 
     fn env(seq: u64, body: Body) -> Envelope {
         Envelope {
@@ -1312,7 +1313,12 @@ mod tests {
                     kurin: "0.2.0".to_string(),
                 },
             ),
-            env(2, Body::PhaseStarted { phase: "bootstrap".to_string() }),
+            env(
+                2,
+                Body::PhaseStarted {
+                    phase: "bootstrap".to_string(),
+                },
+            ),
             env(
                 3,
                 Body::TaskStart {

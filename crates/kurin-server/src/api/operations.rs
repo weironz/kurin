@@ -189,11 +189,7 @@ pub(crate) async fn submit(
         actor: actor(&headers, peer),
         retry_of: None,
     })?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(operation_view(record, None)),
-    )
-        .into_response())
+    Ok((StatusCode::ACCEPTED, Json(operation_view(record, None))).into_response())
 }
 
 /// `GET /api/v1/operations?cluster=&state=&kind=`.
@@ -309,11 +305,7 @@ pub(crate) async fn retry(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
 ) -> Result<Response, ApiError> {
     let record = state.runner().retry(&id, actor(&headers, peer))?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(operation_view(record, None)),
-    )
-        .into_response())
+    Ok((StatusCode::ACCEPTED, Json(operation_view(record, None))).into_response())
 }
 
 fn last_event_id(headers: &HeaderMap) -> Option<u64> {

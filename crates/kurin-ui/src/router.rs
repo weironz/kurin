@@ -17,22 +17,22 @@ use crate::pages::packages::PackagesPage;
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub enum Route {
     #[layout(AppShell)]
-        #[route("/")]
-        ClustersPage {},
-        #[route("/clusters/new")]
-        NewClusterPage {},
-        #[route("/clusters/:name")]
-        ClusterDetailPage { name: String },
-        #[route("/clusters/:name/addons")]
-        AddonsPage { name: String },
-        #[route("/operations")]
-        OperationsPage {},
-        #[route("/operations/:id")]
-        OperationDetailPage { id: String },
-        #[route("/packages")]
-        PackagesPage {},
-        #[route("/about")]
-        AboutPage {},
+    #[route("/")]
+    ClustersPage {},
+    #[route("/clusters/new")]
+    NewClusterPage {},
+    #[route("/clusters/:name")]
+    ClusterDetailPage { name: String },
+    #[route("/clusters/:name/addons")]
+    AddonsPage { name: String },
+    #[route("/operations")]
+    OperationsPage {},
+    #[route("/operations/:id")]
+    OperationDetailPage { id: String },
+    #[route("/packages")]
+    PackagesPage {},
+    #[route("/about")]
+    AboutPage {},
     #[end_layout]
     #[route("/:..segments")]
     NotFoundRedirect { segments: Vec<String> },

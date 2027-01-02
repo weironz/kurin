@@ -30,7 +30,14 @@ wasm-bindgen --target web --no-typescript --out-dir "$STAGING" "$WASM_OUT"
 
 if command -v wasm-opt >/dev/null 2>&1; then
     echo "[build-ui] running wasm-opt -Oz --strip-debug..."
-    if wasm-opt -Oz --strip-debug "$STAGING/kurin-ui_bg.wasm" -o "$STAGING/kurin-ui_bg.opt.wasm"; then
+    if wasm-opt -Oz --strip-debug \
+        --enable-bulk-memory \
+        --enable-reference-types \
+        --enable-mutable-globals \
+        --enable-nontrapping-float-to-int \
+        --enable-sign-ext \
+        --enable-multivalue \
+        "$STAGING/kurin-ui_bg.wasm" -o "$STAGING/kurin-ui_bg.opt.wasm"; then
         mv "$STAGING/kurin-ui_bg.opt.wasm" "$STAGING/kurin-ui_bg.wasm"
     else
         WASM_OPT_VER="$(wasm-opt --version 2>&1 || echo unknown)"

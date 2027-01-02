@@ -122,7 +122,9 @@ fn snapshot_pods_not_running(report: Option<&Value>) -> Option<usize> {
 }
 
 fn snapshot_etcd_ok(report: Option<&Value>) -> Option<bool> {
-    report.and_then(|v| v.get("etcd_ok")).and_then(Value::as_bool)
+    report
+        .and_then(|v| v.get("etcd_ok"))
+        .and_then(Value::as_bool)
 }
 
 #[component]

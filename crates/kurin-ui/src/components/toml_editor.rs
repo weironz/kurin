@@ -83,7 +83,8 @@ pub fn TomlEditor(cluster: String) -> Element {
             if *validate_gen.read() != next_gen {
                 return;
             }
-            let body = serde_json::to_value(ValidateBody { toml: doc }).unwrap_or_else(|_| json!({}));
+            let body =
+                serde_json::to_value(ValidateBody { toml: doc }).unwrap_or_else(|_| json!({}));
             let outcome = api_fetch_json::<ValidResponse>(
                 HttpMethod::Post,
                 "/configs/validate",
@@ -143,8 +144,8 @@ pub fn TomlEditor(cluster: String) -> Element {
         saved_rev.set(None);
         spawn(async move {
             let path = format!("/clusters/{}/config", percent_encode(&target));
-            let body = serde_json::to_value(SaveConfig { toml, base_rev })
-                .unwrap_or_else(|_| json!({}));
+            let body =
+                serde_json::to_value(SaveConfig { toml, base_rev }).unwrap_or_else(|_| json!({}));
             match api_fetch_json::<Saved>(HttpMethod::Put, &path, &[], Some(&body)).await {
                 Ok(saved) => {
                     rev.set(saved.rev);

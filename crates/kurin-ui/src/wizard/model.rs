@@ -406,9 +406,7 @@ pub fn is_valid_cluster_name(name: &str) -> bool {
     if !is_alnum(bytes[0]) || !is_alnum(bytes[bytes.len() - 1]) {
         return false;
     }
-    bytes
-        .iter()
-        .all(|&b| is_alnum(b) || b == b'-' || b == b'.')
+    bytes.iter().all(|&b| is_alnum(b) || b == b'-' || b == b'.')
 }
 
 /// Local forward-navigation gate for each step (server validation handles semantic rules).
@@ -781,9 +779,15 @@ mod tests {
         );
 
         let mut basic = empty_form();
-        assert_eq!(step_blocked(WizardStep::Basic, &basic), Some("wizard.blocked.name"));
+        assert_eq!(
+            step_blocked(WizardStep::Basic, &basic),
+            Some("wizard.blocked.name")
+        );
         basic.name = "Prod".to_string();
-        assert_eq!(step_blocked(WizardStep::Basic, &basic), Some("wizard.blocked.name"));
+        assert_eq!(
+            step_blocked(WizardStep::Basic, &basic),
+            Some("wizard.blocked.name")
+        );
         basic.name = "prod".to_string();
         assert_eq!(
             step_blocked(WizardStep::Basic, &basic),
@@ -923,13 +927,22 @@ mod tests {
             option_disabled(&caps, Some("cni/calico"), "k3s", false),
             Some("wizard.capability.distribution")
         );
-        assert_eq!(option_disabled(&caps, Some("cni/flannel"), "k3s", false), None);
-        assert_eq!(option_disabled(&caps, Some("cni/calico"), "kubeadm", false), None);
+        assert_eq!(
+            option_disabled(&caps, Some("cni/flannel"), "k3s", false),
+            None
+        );
+        assert_eq!(
+            option_disabled(&caps, Some("cni/calico"), "kubeadm", false),
+            None
+        );
         assert_eq!(
             option_disabled(&caps, Some("cni/kube-ovn"), "kubeadm", true),
             Some("wizard.capability.offline")
         );
-        assert_eq!(option_disabled(&caps, Some("cni/kube-ovn"), "kubeadm", false), None);
+        assert_eq!(
+            option_disabled(&caps, Some("cni/kube-ovn"), "kubeadm", false),
+            None
+        );
         assert_eq!(
             CNI_OPTIONS.iter().map(|o| o.value).collect::<Vec<_>>(),
             vec!["calico", "flannel", "cilium", "kube-ovn", "none"]
@@ -976,8 +989,14 @@ mod tests {
             .into_iter()
             .collect();
         assert_eq!(closure, vec!["a", "b"]);
-        assert_eq!(addon_conflicts_with(&catalog, &["a".to_string()], "c"), vec!["a"]);
-        assert_eq!(addon_conflicts_with(&catalog, &["c".to_string()], "a"), vec!["c"]);
+        assert_eq!(
+            addon_conflicts_with(&catalog, &["a".to_string()], "c"),
+            vec!["a"]
+        );
+        assert_eq!(
+            addon_conflicts_with(&catalog, &["c".to_string()], "a"),
+            vec!["c"]
+        );
         assert!(addon_conflicts_with(&catalog, &["b".to_string()], "a").is_empty());
     }
 }

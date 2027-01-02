@@ -126,8 +126,7 @@ pub fn build_render_body(
 
     RenderBody {
         name: (!name_trimmed.is_empty()).then(|| name_trimmed.to_string()),
-        kubernetes: (!form.kubernetes_version.is_empty())
-            .then(|| form.kubernetes_version.clone()),
+        kubernetes: (!form.kubernetes_version.is_empty()).then(|| form.kubernetes_version.clone()),
         distribution: Some(distribution.to_string()),
         runtime: Some(form.runtime.clone()),
         cni: (!cni_value.is_empty()).then(|| cni_value.to_string()),
@@ -135,8 +134,7 @@ pub fn build_render_body(
         service_cidr: (!form.service_cidr.is_empty()).then(|| form.service_cidr.clone()),
         dns_domain: (!form.dns_domain.is_empty()).then(|| form.dns_domain.clone()),
         vip: (form.ha_mode != "none" && !form.vip.is_empty()).then(|| form.vip.clone()),
-        ha_mode: (form.ha_mode != "none" && !form.ha_mode.is_empty())
-            .then(|| form.ha_mode.clone()),
+        ha_mode: (form.ha_mode != "none" && !form.ha_mode.is_empty()).then(|| form.ha_mode.clone()),
         // `global` is the default; backend validation only accepts `zone = "cn"`.
         zone: (form.zone == "cn").then(|| "cn".to_string()),
         packages,
@@ -290,7 +288,10 @@ mod tests {
         let mut k3s = complete_form();
         k3s.distribution = "k3s".to_string();
         k3s.cni = "calico".to_string();
-        assert_eq!(build_render_body(&k3s, &[], None).cni.as_deref(), Some("flannel"));
+        assert_eq!(
+            build_render_body(&k3s, &[], None).cni.as_deref(),
+            Some("flannel")
+        );
     }
 
     #[test]
@@ -351,7 +352,10 @@ mod tests {
         assert_eq!(body.addons, vec!["metrics-server", "ingress-nginx"]);
         assert_eq!(
             body.addon_values,
-            vec!["metrics-server.replicas=3", "ingress-nginx.controller.replicas=2"]
+            vec![
+                "metrics-server.replicas=3",
+                "ingress-nginx.controller.replicas=2"
+            ]
         );
         assert_eq!(
             body.sets,
@@ -384,7 +388,10 @@ mod tests {
         assert_eq!(labels.get("env").map(String::as_str), Some("prod"));
         assert_eq!(labels.len(), 2);
 
-        assert_eq!(parse_role_to_form("controlplane"), NodeRoleForm::ControlPlane);
+        assert_eq!(
+            parse_role_to_form("controlplane"),
+            NodeRoleForm::ControlPlane
+        );
         assert_eq!(parse_role_to_form("cp"), NodeRoleForm::ControlPlane);
         assert_eq!(parse_role_to_form("lb"), NodeRoleForm::Lb);
         assert_eq!(parse_role_to_form("registry"), NodeRoleForm::Registry);

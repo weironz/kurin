@@ -138,7 +138,11 @@ mod tests {
         let zh_keys: BTreeSet<&str> = zh_cn::ENTRIES.iter().map(|(k, _)| *k).collect();
         let en_keys: BTreeSet<&str> = en::ENTRIES.iter().map(|(k, _)| *k).collect();
 
-        assert_eq!(zh_keys.len(), zh_cn::ENTRIES.len(), "duplicate keys in zh_cn");
+        assert_eq!(
+            zh_keys.len(),
+            zh_cn::ENTRIES.len(),
+            "duplicate keys in zh_cn"
+        );
         assert_eq!(en_keys.len(), en::ENTRIES.len(), "duplicate keys in en");
 
         let only_zh: Vec<&&str> = zh_keys.difference(&en_keys).collect();
@@ -175,7 +179,12 @@ mod tests {
         assert_eq!(
             t_vars(
                 "operationDetail.grid.cellTitle",
-                &[("stage", "bootstrap"), ("node", "cp-1"), ("n", "3"), ("state", "Done")],
+                &[
+                    ("stage", "bootstrap"),
+                    ("node", "cp-1"),
+                    ("n", "3"),
+                    ("state", "Done")
+                ],
             ),
             "bootstrap @ cp-1: 3 tasks (Done)"
         );

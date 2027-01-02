@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 
 use crate::i18n::{t, t_vars};
-use crate::operation::grid::{CLUSTER_COLUMN, TaskCellState};
+use crate::operation::grid::{TaskCellState, CLUSTER_COLUMN};
 use crate::operation::TimelineHandle;
 
 /// Selected `(stage, node)` cell used to filter the log console.
