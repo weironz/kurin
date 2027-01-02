@@ -26,10 +26,11 @@ expression: report
 
     set -e
     mkdir -p /etc/modules-load.d
-    printf 'overlay\nbr_netfilter\n' > /etc/modules-load.d/kurin.conf
+    printf 'overlay\nbr_netfilter\nnf_conntrack\n' > /etc/modules-load.d/kurin.conf
     modprobe overlay 2>&1 || true
     modprobe bridge 2>&1 || true
     modprobe br_netfilter 2>&1 || true
+    modprobe nf_conntrack 2>&1 || true
     cat > /etc/sysctl.d/99-kurin.conf <<'EOF'
     net.bridge.bridge-nf-call-iptables = 1
     net.bridge.bridge-nf-call-ip6tables = 1
@@ -94,10 +95,11 @@ expression: report
 
     set -e
     mkdir -p /etc/modules-load.d
-    printf 'overlay\nbr_netfilter\n' > /etc/modules-load.d/kurin.conf
+    printf 'overlay\nbr_netfilter\nnf_conntrack\n' > /etc/modules-load.d/kurin.conf
     modprobe overlay 2>&1 || true
     modprobe bridge 2>&1 || true
     modprobe br_netfilter 2>&1 || true
+    modprobe nf_conntrack 2>&1 || true
     cat > /etc/sysctl.d/99-kurin.conf <<'EOF'
     net.bridge.bridge-nf-call-iptables = 1
     net.bridge.bridge-nf-call-ip6tables = 1

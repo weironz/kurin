@@ -794,3 +794,123 @@ fn add_nodes_no_save_merges_in_memory_only() {
         "--no-save must not touch the file"
     );
 }
+
+#[test]
+fn file_with_private_key_auth_is_preserved_without_ssh_flags() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("key.toml");
+    std::fs::write(
+        &path,
+        r#"version = "v1alpha2"
+name = "b200"
+
+[kubernetes]
+version = "1.37.4"
+
+[network.cni]
+kind = "calico"
+
+[ssh]
+user = "ubuntu"
+
+[ssh.auth]
+method = "private_key"
+key-path = "/home/ubuntu/.ssh/id_ed25519"
+
+[nodes.cp-1]
+address = "10.2.30.43"
+role = "control-plane"
+"#,
+    )
+    .expect("write key config");
+
+    // Passing `--yes` (no SSH flags) must preserve existing `[ssh.auth]`.
+    let args = parse(&["--yes"]);
+    let config = quick::build(Some(&path), &args, SaveDefault::File, false).expect("preserves auth");
+    assert!(
+        config.warnings.is_empty(),
+        "must not emit missing-credential warning: {:?}",
+        config.warnings
+    );
+    assert!(
+        config.document.contains("method = \"private_key\""),
+        "{}",
+        config.document
+    );
+    assert!(
+        config.document.contains("key-path = \"/home/ubuntu/.ssh/id_ed25519\""),
+        "{}",
+        config.document
+    );
+    assert!(
+        !config.document.contains("KURIN_SSH_PASSWORD"),
+        "{}",
+        config.document
+    );
+    assert!(matches!(
+        config.spec.nodes[0].ssh.auth,
+        kurin_config::SshAuth::PrivateKey { .. }
+    ));
+}
+
+#[test]
+fn switching_ssh_auth_variant_removes_stale_sibling_fields() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("key.toml");
+    std::fs::write(
+        &path,
+        r#"version = "v1alpha2"
+name = "b200"
+
+[kubernetes]
+version = "1.37.4"
+
+[network.cni]
+kind = "calico"
+
+[ssh]
+user = "ubuntu"
+
+[ssh.auth]
+method = "private_key"
+key-path = "/home/ubuntu/.ssh/id_ed25519"
+passphrase = { env = "OLD_KEY_PASS" }
+
+[nodes.cp-1]
+address = "10.2.30.43"
+role = "control-plane"
+"#,
+    )
+    .expect("write key config");
+
+    // Switch private-key -> password via --ssh-password-env.
+    let args = parse(&["--ssh-password-env", "NEW_SSH_PASS"]);
+    let config =
+        quick::build(Some(&path), &args, SaveDefault::File, false).expect("switches to password");
+    assert!(config.document.contains("method = \"password\""), "{}", config.document);
+    assert!(config.document.contains("NEW_SSH_PASS"), "{}", config.document);
+    assert!(!config.document.contains("key-path"), "{}", config.document);
+    assert!(!config.document.contains("passphrase"), "{}", config.document);
+    assert!(matches!(
+        config.spec.nodes[0].ssh.auth,
+        kurin_config::SshAuth::Password { .. }
+    ));
+
+    // Write password config, then switch password -> private-key without passphrase.
+    let pw_path = dir.path().join("pw.toml");
+    std::fs::write(&pw_path, &config.document).expect("write password config");
+    let args = parse(&["--ssh-key", "/home/ubuntu/.ssh/other_key"]);
+    let back =
+        quick::build(Some(&pw_path), &args, SaveDefault::File, false).expect("switches to key");
+    assert!(back.document.contains("method = \"private_key\""), "{}", back.document);
+    assert!(
+        back.document.contains("key-path = \"/home/ubuntu/.ssh/other_key\""),
+        "{}",
+        back.document
+    );
+    assert!(!back.document.contains("password"), "{}", back.document);
+    assert!(matches!(
+        back.spec.nodes[0].ssh.auth,
+        kurin_config::SshAuth::PrivateKey { .. }
+    ));
+}

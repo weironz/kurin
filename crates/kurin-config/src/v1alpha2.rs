@@ -460,6 +460,7 @@ fn validate_storage_addons(addons: &BTreeMap<String, AddonSpec>) -> Result<()> {
     if let Some(addon) = addons.get("local-path").filter(|a| a.enabled) {
         selected += 1;
         bool_value(addon, "local-path", "default-class")?;
+        string_value(addon, "local-path", "path")?;
     }
     if let Some(addon) = addons.get("nfs-subdir").filter(|a| a.enabled) {
         selected += 1;

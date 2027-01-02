@@ -231,6 +231,7 @@ async fn create_cluster_output_and_event_lines() {
         let writes = pool.session(node).writes();
         for path in [
             "/etc/containerd/config.toml",
+            "/etc/crictl.yaml",
             "/etc/systemd/system/containerd.service",
             "/etc/systemd/system/kubelet.service",
         ] {

@@ -48,6 +48,7 @@ impl KubeadmJoin {
                     node_name => node.name.clone(),
                     api_server_endpoint => api_server_endpoint.clone(),
                     advertise_address => node.internal_address.to_string(),
+                    node_ip => node.internal_address.to_string(),
                 },
             )
         } else {
@@ -56,6 +57,7 @@ impl KubeadmJoin {
                 minijinja::context! {
                     node_name => node.name.clone(),
                     api_server_endpoint => api_server_endpoint.clone(),
+                    node_ip => node.internal_address.to_string(),
                 },
             )
         };
@@ -249,13 +251,18 @@ mod tests {
 
     #[test]
     fn worker_join_renders_endpoint_and_node_name() {
-        let c = cluster(Some("192.168.10.100"));
+        let mut c = cluster(Some("192.168.10.100"));
+        c.nodes[2].address = "10.2.40.129".parse().unwrap();
+        c.nodes[2].internal_address = "10.2.10.29".parse().unwrap();
         let t = KubeadmJoin::new(&c, &c.nodes[2], &crate::test_util::run());
         assert!(t.rendered.contains("kind: JoinConfiguration"));
         assert!(t
             .rendered
             .contains("apiServerEndpoint: 192.168.10.100:6443"));
         assert!(t.rendered.contains("name: w1"));
+        assert!(t
+            .rendered
+            .contains("kubeletExtraArgs:\n  - name: node-ip\n    value: 10.2.10.29"));
         assert!(
             !t.rendered.contains("certificateKey:"),
             "no secrets in templates"
@@ -268,7 +275,9 @@ mod tests {
 
     #[test]
     fn controlplane_join_renders_advertise_address() {
-        let c = cluster(Some("192.168.10.100"));
+        let mut c = cluster(Some("192.168.10.100"));
+        c.nodes[1].address = "10.2.40.12".parse().unwrap();
+        c.nodes[1].internal_address = "192.168.10.12".parse().unwrap();
         let t = KubeadmJoin::new(&c, &c.nodes[1], &crate::test_util::run());
         assert!(t.rendered.contains("controlPlane:"));
         assert!(t.rendered.contains("advertiseAddress: 192.168.10.12"));
@@ -276,5 +285,8 @@ mod tests {
             .rendered
             .contains("apiServerEndpoint: 192.168.10.100:6443"));
         assert!(t.rendered.contains("name: m2"));
+        assert!(t
+            .rendered
+            .contains("kubeletExtraArgs:\n  - name: node-ip\n    value: 192.168.10.12"));
     }
 }

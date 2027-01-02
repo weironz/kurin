@@ -372,6 +372,8 @@ impl ConfigPatch {
         match &self.ssh.auth {
             Some(SshAuthPatch::Password(secret)) => {
                 set_str(doc, "ssh.auth.method", "password")?;
+                remove_nested_key(doc, &["ssh", "auth"], "key-path");
+                remove_nested_key(doc, &["ssh", "auth"], "passphrase");
                 set_path(doc, "ssh.auth.password", secret_value(secret))?;
             }
             Some(SshAuthPatch::PrivateKey {
@@ -379,6 +381,7 @@ impl ConfigPatch {
                 passphrase_env,
             }) => {
                 set_str(doc, "ssh.auth.method", "private_key")?;
+                remove_nested_key(doc, &["ssh", "auth"], "password");
                 set_str(doc, "ssh.auth.key-path", &key_path.display().to_string())?;
                 if let Some(var) = passphrase_env {
                     set_path(
@@ -386,6 +389,8 @@ impl ConfigPatch {
                         "ssh.auth.passphrase",
                         secret_value(&SecretRef::Env { env: var.clone() }),
                     )?;
+                } else {
+                    remove_nested_key(doc, &["ssh", "auth"], "passphrase");
                 }
             }
             None => {}
@@ -702,6 +707,37 @@ pub fn is_os_package(uri: &str) -> bool {
 fn remove_key(doc: &mut DocumentMut, table: &str, key: &str) {
     if let Some(Item::Table(t)) = doc.as_table_mut().get_mut(table) {
         t.remove(key);
+    }
+}
+
+/// Remove `key` from a nested table (standard or inline) if present, so
+/// switching a tagged table's variant never leaves sibling fields behind.
+fn remove_nested_key(doc: &mut DocumentMut, path: &[&str], key: &str) {
+    let mut item = doc.as_item_mut();
+    for segment in path {
+        item = match item {
+            Item::Table(table) => match table.get_mut(segment) {
+                Some(next) => next,
+                None => return,
+            },
+            Item::Value(Value::InlineTable(table)) => match table.get_mut(segment) {
+                Some(Value::InlineTable(inner)) => {
+                    inner.remove(key);
+                    return;
+                }
+                _ => return,
+            },
+            _ => return,
+        };
+    }
+    match item {
+        Item::Table(table) => {
+            table.remove(key);
+        }
+        Item::Value(Value::InlineTable(table)) => {
+            table.remove(key);
+        }
+        _ => {}
     }
 }
 
