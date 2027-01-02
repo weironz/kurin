@@ -384,11 +384,7 @@ role = "worker"
         Cilium.validate(&c, &mut d);
         assert!(d.is_clean(), "1.37.4 is allowed with warning");
         assert_eq!(d.warnings().len(), 1);
-        assert!(
-            d.warnings()[0].contains("1.33-1.36"),
-            "{}",
-            d.warnings()[0]
-        );
+        assert!(d.warnings()[0].contains("1.33-1.36"), "{}", d.warnings()[0]);
     }
 
     #[test]
