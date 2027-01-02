@@ -26,9 +26,9 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use toml_edit::DocumentMut;
 
-use ts_rs::TS;
-
 use super::{secret, Store, StoreError};
+
+pub use kurin_api::RevisionSummary;
 
 /// Cluster lifecycle values (UI §6.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,16 +119,6 @@ impl fmt::Debug for ConfigRevision {
             .field("note", &self.note)
             .finish()
     }
-}
-
-/// A revision without its (potentially secret) body.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
-pub struct RevisionSummary {
-    #[ts(type = "number")]
-    pub rev: i64,
-    pub sha256: String,
-    pub created_at: String,
-    pub note: Option<String>,
 }
 
 impl Store {

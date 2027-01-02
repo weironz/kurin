@@ -26,8 +26,6 @@ mod routes;
 mod session;
 mod state;
 pub mod store;
-#[cfg(test)]
-mod ts_bindings;
 
 use std::os::unix::fs::DirBuilderExt;
 use std::time::Duration;

@@ -12,12 +12,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 use axum::Json;
-use kurin_core::events::{Envelope, Level};
-use serde::{Deserialize, Serialize};
+use kurin_api::events as api_events;
+use kurin_api::{
+    EventsQuery, ListQuery, LogPageView, LogsQuery, OperationList, OperationView, SubmitBody,
+};
+use kurin_core::events as core_events;
 use serde_json::Value;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{Stream, StreamExt};
-use ts_rs::TS;
 
 use crate::api::actor;
 use crate::error::ApiError;
@@ -25,70 +27,142 @@ use crate::ops::{LogFilter, SubmitRequest, DEFAULT_LIMIT, MAX_LIMIT};
 use crate::state::AppState;
 use crate::store::{OperationFilter, OperationRecord, OperationState};
 
-#[derive(Deserialize, TS)]
-pub(crate) struct SubmitBody {
-    kind: String,
-    #[serde(default)]
-    params: Value,
-    #[serde(default)]
-    confirm: Option<String>,
+fn operation_view(record: OperationRecord, stats: Option<(i64, u64)>) -> OperationView {
+    OperationView {
+        id: record.id,
+        cluster: record.cluster,
+        kind: record.kind,
+        state: record.state.as_str().to_string(),
+        config_rev: record.config_rev,
+        result: record
+            .result
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok()),
+        params: serde_json::from_str(&record.params)
+            .unwrap_or_else(|_| Value::Object(Default::default())),
+        retry_of: record.retry_of,
+        actor: record.actor,
+        error: record.error,
+        created_at: record.created_at,
+        started_at: record.started_at,
+        finished_at: record.finished_at,
+        log_path: record.log_path,
+        log_lines: record.log_lines,
+        event_count: stats.map(|(count, _)| count),
+        last_seq: stats.map(|(_, seq)| seq),
+    }
 }
 
-#[derive(Serialize, TS)]
-pub(crate) struct OperationView {
-    id: String,
-    cluster: Option<String>,
-    kind: String,
-    state: String,
-    #[ts(type = "number")]
-    config_rev: Option<i64>,
-    params: Value,
-    retry_of: Option<String>,
-    actor: String,
-    error: Option<String>,
-    created_at: String,
-    started_at: Option<String>,
-    finished_at: Option<String>,
-    log_path: Option<String>,
-    #[ts(type = "number")]
-    log_lines: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(type = "number")]
-    event_count: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(type = "number")]
-    last_seq: Option<u64>,
-    /// Structured result attached by the backend (precheck report, plan
-    /// view, package report). The wizard and operation detail read it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result: Option<Value>,
-}
-
-impl OperationView {
-    fn from_record(record: OperationRecord, stats: Option<(i64, u64)>) -> Self {
-        Self {
-            id: record.id,
-            cluster: record.cluster,
-            kind: record.kind,
-            state: record.state.as_str().to_string(),
-            config_rev: record.config_rev,
-            result: record
-                .result
-                .as_deref()
-                .and_then(|text| serde_json::from_str(text).ok()),
-            params: serde_json::from_str(&record.params)
-                .unwrap_or_else(|_| Value::Object(Default::default())),
-            retry_of: record.retry_of,
-            actor: record.actor,
-            error: record.error,
-            created_at: record.created_at,
-            started_at: record.started_at,
-            finished_at: record.finished_at,
-            log_path: record.log_path,
-            log_lines: record.log_lines,
-            event_count: stats.map(|(count, _)| count),
-            last_seq: stats.map(|(_, seq)| seq),
+fn api_envelope(envelope: core_events::Envelope) -> api_events::Envelope {
+    let body = match envelope.body {
+        core_events::Body::OpStarted {
+            kind,
+            cluster,
+            plan_fingerprint,
+            kurin,
+        } => api_events::Body::OpStarted {
+            kind: api_events::OpKind::new(kind.as_str()),
+            cluster,
+            plan_fingerprint,
+            kurin,
+        },
+        core_events::Body::PhaseStarted { phase } => api_events::Body::PhaseStarted { phase },
+        core_events::Body::PhaseDone { phase, ms } => api_events::Body::PhaseDone { phase, ms },
+        core_events::Body::TaskStart { key, node, phase } => {
+            api_events::Body::TaskStart { key, node, phase }
         }
+        core_events::Body::TaskSkipped {
+            key,
+            node,
+            phase,
+            reason,
+        } => api_events::Body::TaskSkipped {
+            key,
+            node,
+            phase,
+            reason,
+        },
+        core_events::Body::TaskDone {
+            key,
+            node,
+            phase,
+            ms,
+        } => api_events::Body::TaskDone {
+            key,
+            node,
+            phase,
+            ms,
+        },
+        core_events::Body::TaskReconciled { key, node, phase } => {
+            api_events::Body::TaskReconciled { key, node, phase }
+        }
+        core_events::Body::TaskFailed {
+            key,
+            node,
+            phase,
+            reason,
+        } => api_events::Body::TaskFailed {
+            key,
+            node,
+            phase,
+            reason,
+        },
+        core_events::Body::TaskWarn { key, node, message } => {
+            api_events::Body::TaskWarn { key, node, message }
+        }
+        core_events::Body::Log {
+            level,
+            node,
+            task,
+            stream,
+            line,
+        } => api_events::Body::Log {
+            level: match level {
+                core_events::Level::Trace => api_events::Level::Trace,
+                core_events::Level::Debug => api_events::Level::Debug,
+                core_events::Level::Info => api_events::Level::Info,
+                core_events::Level::Warn => api_events::Level::Warn,
+                core_events::Level::Error => api_events::Level::Error,
+            },
+            node,
+            task,
+            stream: match stream {
+                core_events::Stream::Kurin => api_events::Stream::Kurin,
+                core_events::Stream::Stdout => api_events::Stream::Stdout,
+                core_events::Stream::Stderr => api_events::Stream::Stderr,
+            },
+            line,
+        },
+        core_events::Body::Resource {
+            kind,
+            namespace,
+            name,
+            ready,
+            status,
+        } => api_events::Body::Resource {
+            kind,
+            namespace,
+            name,
+            ready,
+            status,
+        },
+        core_events::Body::ClusterReady => api_events::Body::ClusterReady,
+        core_events::Body::OpFinished { result, ms, error } => api_events::Body::OpFinished {
+            result: match result {
+                core_events::OpResult::Succeeded => api_events::OpResult::Succeeded,
+                core_events::OpResult::Failed => api_events::OpResult::Failed,
+                core_events::OpResult::Cancelled => api_events::OpResult::Cancelled,
+            },
+            ms,
+            error,
+        },
+    };
+    api_events::Envelope {
+        v: envelope.v,
+        seq: envelope.seq,
+        ts: api_events::Timestamp::from_millis(envelope.ts.millis()),
+        op: envelope.op,
+        body,
     }
 }
 
@@ -117,23 +191,9 @@ pub(crate) async fn submit(
     })?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(OperationView::from_record(record, None)),
+        Json(operation_view(record, None)),
     )
         .into_response())
-}
-
-#[derive(Deserialize, TS)]
-pub(crate) struct ListQuery {
-    cluster: Option<String>,
-    state: Option<String>,
-    kind: Option<String>,
-    limit: Option<usize>,
-    offset: Option<usize>,
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct OperationList {
-    operations: Vec<OperationView>,
 }
 
 /// `GET /api/v1/operations?cluster=&state=&kind=`.
@@ -158,7 +218,7 @@ pub(crate) async fn list(
     Ok(Json(OperationList {
         operations: operations
             .into_iter()
-            .map(|record| OperationView::from_record(record, None))
+            .map(|record| operation_view(record, None))
             .collect(),
     }))
 }
@@ -170,13 +230,7 @@ pub(crate) async fn detail(
 ) -> Result<Json<OperationView>, ApiError> {
     let record = state.runner().get(&id)?;
     let stats = state.store().operation_stats(&id).map(Some).unwrap_or(None);
-    Ok(Json(OperationView::from_record(record, stats)))
-}
-
-#[derive(Deserialize, TS)]
-pub(crate) struct EventsQuery {
-    #[ts(type = "number")]
-    after: Option<u64>,
+    Ok(Json(operation_view(record, stats)))
 }
 
 /// `GET /api/v1/operations/{id}/events` — SSE (UI §6.8).
@@ -204,26 +258,6 @@ pub(crate) async fn events(
     ))
 }
 
-#[derive(Deserialize, TS)]
-pub(crate) struct LogsQuery {
-    #[ts(type = "number")]
-    after: Option<u64>,
-    #[ts(type = "number")]
-    before: Option<u64>,
-    limit: Option<usize>,
-    node: Option<String>,
-    level: Option<String>,
-    q: Option<String>,
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct LogPageView {
-    items: Vec<Envelope>,
-    #[ts(type = "number")]
-    next_after: Option<u64>,
-    has_more: bool,
-}
-
 /// `GET /api/v1/operations/{id}/logs?after=&before=&limit=&node=&level=&q=`.
 pub(crate) async fn logs(
     State(state): State<AppState>,
@@ -233,7 +267,7 @@ pub(crate) async fn logs(
     let operation = state.runner().get(&id)?;
     let min_level = match query.level.as_deref() {
         Some(value) => Some(
-            Level::parse(value)
+            core_events::Level::parse(value)
                 .ok_or_else(|| ApiError::BadRequest(format!("未知的日志级别 {value:?}")))?,
         ),
         None => None,
@@ -252,7 +286,7 @@ pub(crate) async fn logs(
         &filter,
     )?;
     Ok(Json(LogPageView {
-        items: page.items,
+        items: page.items.into_iter().map(api_envelope).collect(),
         next_after: page.next_after,
         has_more: page.has_more,
     }))
@@ -264,7 +298,7 @@ pub(crate) async fn cancel(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<OperationView>, ApiError> {
     let record = state.runner().cancel(&id)?;
-    Ok(Json(OperationView::from_record(record, None)))
+    Ok(Json(operation_view(record, None)))
 }
 
 /// `POST /api/v1/operations/{id}/retry` → 202 + the new operation.
@@ -277,7 +311,7 @@ pub(crate) async fn retry(
     let record = state.runner().retry(&id, actor(&headers, peer))?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(OperationView::from_record(record, None)),
+        Json(operation_view(record, None)),
     )
         .into_response())
 }

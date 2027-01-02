@@ -5,56 +5,12 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Serialize;
-use ts_rs::TS;
 
-/// 400 — malformed request (machine code).
-pub const CODE_INVALID_REQUEST: &str = "invalid-request";
-/// 401 — not authenticated (machine code).
-pub const CODE_UNAUTHORIZED: &str = "unauthorized";
-/// 403 — Host header outside the allowlist (machine code; UI §6.10 rule).
-pub const CODE_FORBIDDEN_HOST: &str = "forbidden-host";
-/// 404 — unknown resource (machine code).
-pub const CODE_NOT_FOUND: &str = "not-found";
-/// 409 — conflict: rev conflict / active operation / lock held / duplicate
-/// (machine code).
-pub const CODE_CONFLICT: &str = "conflict";
-/// 422 — validation failure (machine code).
-pub const CODE_VALIDATION_FAILED: &str = "validation-failed";
-/// 503 — the server is shutting down (machine code).
-pub const CODE_UNAVAILABLE: &str = "unavailable";
-/// 500 — an unexpected server-side failure (database, filesystem).
-pub const CODE_INTERNAL: &str = "internal";
-
-/// One span of a validation diagnostic: `text` is the offending source
-/// snippet at `offset`/`len` inside the submitted document (UI §7).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-pub struct Label {
-    pub offset: usize,
-    pub len: usize,
-    pub text: String,
-}
-
-/// A validation diagnostic (UI §7 `POST /configs/validate` shape).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-pub struct Diagnostic {
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub help: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub labels: Vec<Label>,
-}
-
-impl Diagnostic {
-    /// A bare message without span or help text.
-    pub fn message(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            help: None,
-            labels: Vec::new(),
-        }
-    }
-}
+pub use kurin_api::error::{
+    Diagnostic, ErrorEnvelope, Label, CODE_CONFLICT, CODE_FORBIDDEN_HOST, CODE_INTERNAL,
+    CODE_INVALID_REQUEST, CODE_NOT_FOUND, CODE_UNAUTHORIZED, CODE_UNAVAILABLE,
+    CODE_VALIDATION_FAILED,
+};
 
 /// Every error the API returns. The status set follows UI §7 (400 syntax,
 /// 401 unauthenticated, 404, 409 conflict, 422 validation with diagnostics,
@@ -194,16 +150,6 @@ impl From<crate::store::StoreError> for ApiError {
             StoreError::WriterClosed => Self::Internal("存储写线程已停止".into()),
         }
     }
-}
-
-/// The JSON error body: `{"code": ..., "message": ..., "diagnostics": ...}`
-/// (the WP-60 `ApiErrorEnvelope` contract).
-#[derive(Serialize, TS)]
-pub(crate) struct ErrorEnvelope {
-    code: String,
-    message: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    diagnostics: Vec<Diagnostic>,
 }
 
 impl IntoResponse for ApiError {

@@ -9,6 +9,7 @@ license = "Apache-2.0"
 repository = "https://github.com/weironz/kurin"
 
 [workspace.dependencies]
+kurin-api = { path = "crates/kurin-api" }
 kurin-config = { path = "crates/kurin-config" }
 kurin-core = { path = "crates/kurin-core" }
 kurin-ssh = { path = "crates/kurin-ssh" }
@@ -29,9 +30,6 @@ miette = { version = "7", features = ["fancy"] }
 minijinja = "2"
 rust-embed = "8"
 mime_guess = "2"
-# TypeScript bindings for the server DTOs (WP-55). `serde-json-impl` maps
-# `serde_json::Value` to the generated `JsonValue` union.
-ts-rs = { version = "11.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
 async-trait = "0.1"
 tokio = { version = "1", features = [
     "rt-multi-thread",
@@ -74,3 +72,8 @@ oci-spec = { version = "0.9", default-features = false, features = ["image"] }
 lto = true
 strip = true
 codegen-units = 1
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+strip = false

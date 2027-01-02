@@ -7,102 +7,66 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use kurin_api::{
+    AddNodesBody, ArchiveResponse, ClusterDetail, ClusterList, ClusterView, ConfigSummaryView,
+    ConfigView, CreateCluster, DesiredNodeView, Imported, ObservedNodeView, OperationSubmitted,
+    RefreshResponse, SaveConfig, Saved, SnapshotView,
+};
 
 use crate::api::wp54::load_spec;
 use crate::collector::{RefreshOutcome, STALE_AFTER};
 use crate::error::ApiError;
 use crate::state::AppState;
-use crate::store::{ClusterRecord, Lifecycle, RevisionSummary, SnapshotRecord};
+use crate::store::{ClusterRecord, Lifecycle, SnapshotRecord};
 
-#[derive(Deserialize, TS)]
-pub(crate) struct CreateCluster {
-    /// Optional explicit name; must match the document's `name`.
-    #[serde(default)]
-    name: Option<String>,
-    /// TOML document (v1alpha1 or v1alpha2).
-    toml: String,
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct ClusterView {
-    name: String,
-    lifecycle: String,
-    #[ts(type = "number")]
-    current_rev: i64,
-    created_at: String,
-    updated_at: String,
-    // Overview columns (UI §8.1, WP-53): distribution and version come
-    // from the current configuration revision, the rest from the
-    // collector's snapshot.
-    distribution: String,
-    kubernetes_version: String,
-    /// Ready nodes of the last good snapshot; `None` without one.
-    #[ts(type = "number")]
-    nodes_ready: Option<u64>,
-    #[ts(type = "number")]
-    nodes_total: Option<u64>,
-    /// Health badge (UI §8.1): healthy / degraded / unreachable / stale /
-    /// unknown, derived from the snapshot.
-    health: String,
-    #[ts(type = "number")]
-    cert_min_days: Option<i64>,
-    observed_at: Option<String>,
-    collect_error: Option<String>,
-    active_operation: Option<String>,
-}
-
-impl ClusterView {
-    /// The cluster with overview data filled in. `spec` is the parsed
-    /// current revision (also the distribution/version source); `snapshot`
-    /// the collector's last row.
-    fn overview(
-        record: &ClusterRecord,
-        spec: Option<&kurin_config::Cluster>,
-        snapshot: Option<&SnapshotRecord>,
-        active: Option<String>,
-    ) -> Self {
-        let report = snapshot
-            .and_then(|row| row.report.as_deref())
-            .and_then(parse_report);
-        let nodes = report.as_ref().map(|value| {
-            let nodes = value
-                .get("nodes")
-                .and_then(serde_json::Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let total = nodes.len() as u64;
-            let ready = nodes
-                .iter()
-                .filter(|node| node.get("ready").and_then(serde_json::Value::as_bool) == Some(true))
-                .count() as u64;
-            (ready, total)
-        });
-        Self {
-            name: record.name.clone(),
-            lifecycle: record.lifecycle.as_str().to_string(),
-            current_rev: record.current_rev,
-            created_at: record.created_at.clone(),
-            updated_at: record.updated_at.clone(),
-            distribution: spec
-                .map(|spec| match spec.distribution {
-                    kurin_config::Distribution::K3s => "k3s",
-                    kurin_config::Distribution::K8s => "kubeadm",
-                })
-                .unwrap_or_default()
-                .to_string(),
-            kubernetes_version: spec
-                .map(|spec| format!("v{}", spec.kubernetes_version))
-                .unwrap_or_default(),
-            nodes_ready: nodes.map(|(ready, _)| ready),
-            nodes_total: nodes.map(|(_, total)| total),
-            health: derive_health(snapshot, report.as_ref()).to_string(),
-            cert_min_days: snapshot.and_then(|row| row.cert_min_days),
-            observed_at: snapshot.and_then(|row| row.observed_at.clone()),
-            collect_error: snapshot.and_then(|row| row.error.clone()),
-            active_operation: active,
-        }
+/// Build a [`ClusterView`] with overview data filled in. `spec` is the parsed
+/// current revision (also the distribution/version source); `snapshot`
+/// the collector's last row.
+fn cluster_overview(
+    record: &ClusterRecord,
+    spec: Option<&kurin_config::Cluster>,
+    snapshot: Option<&SnapshotRecord>,
+    active: Option<String>,
+) -> ClusterView {
+    let report = snapshot
+        .and_then(|row| row.report.as_deref())
+        .and_then(parse_report);
+    let nodes = report.as_ref().map(|value| {
+        let nodes = value
+            .get("nodes")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let total = nodes.len() as u64;
+        let ready = nodes
+            .iter()
+            .filter(|node| node.get("ready").and_then(serde_json::Value::as_bool) == Some(true))
+            .count() as u64;
+        (ready, total)
+    });
+    ClusterView {
+        name: record.name.clone(),
+        lifecycle: record.lifecycle.as_str().to_string(),
+        current_rev: record.current_rev,
+        created_at: record.created_at.clone(),
+        updated_at: record.updated_at.clone(),
+        distribution: spec
+            .map(|spec| match spec.distribution {
+                kurin_config::Distribution::K3s => "k3s",
+                kurin_config::Distribution::K8s => "kubeadm",
+            })
+            .unwrap_or_default()
+            .to_string(),
+        kubernetes_version: spec
+            .map(|spec| format!("v{}", spec.kubernetes_version))
+            .unwrap_or_default(),
+        nodes_ready: nodes.map(|(ready, _)| ready),
+        nodes_total: nodes.map(|(_, total)| total),
+        health: derive_health(snapshot, report.as_ref()).to_string(),
+        cert_min_days: snapshot.and_then(|row| row.cert_min_days),
+        observed_at: snapshot.and_then(|row| row.observed_at.clone()),
+        collect_error: snapshot.and_then(|row| row.error.clone()),
+        active_operation: active,
     }
 }
 
@@ -154,14 +118,6 @@ fn derive_health<'a>(
     }
 }
 
-#[derive(Serialize, TS)]
-pub(crate) struct Imported {
-    cluster: ClusterView,
-    #[ts(type = "number")]
-    rev: i64,
-    sha256: String,
-}
-
 /// `POST /api/v1/clusters`: register and import revision 1.
 pub(crate) async fn create(
     State(state): State<AppState>,
@@ -199,17 +155,12 @@ pub(crate) async fn create(
     Ok((
         StatusCode::CREATED,
         Json(Imported {
-            cluster: ClusterView::overview(&record, Some(&spec), None, None),
+            cluster: cluster_overview(&record, Some(&spec), None, None),
             rev: revision.rev,
             sha256: revision.sha256,
         }),
     )
         .into_response())
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct ClusterList {
-    clusters: Vec<ClusterView>,
 }
 
 /// `GET /api/v1/clusters`: list + latest snapshot + current active
@@ -227,47 +178,20 @@ pub(crate) async fn list(State(state): State<AppState>) -> Result<Json<ClusterLi
                 .ok()
                 .flatten()
                 .map(|operation| operation.id);
-            ClusterView::overview(&record, spec.as_ref(), snapshot.as_ref(), active)
+            cluster_overview(&record, spec.as_ref(), snapshot.as_ref(), active)
         })
         .collect();
     Ok(Json(ClusterList { clusters }))
 }
 
-#[derive(Serialize, TS)]
-pub(crate) struct ClusterDetail {
-    #[serde(flatten)]
-    cluster: ClusterView,
-    /// The collector's last snapshot row (report JSON included).
-    snapshot: Option<SnapshotView>,
-    revisions: Vec<RevisionSummary>,
-    desired_nodes: Vec<DesiredNodeView>,
-    observed_nodes: Vec<ObservedNodeView>,
-    config_summary: ConfigSummaryView,
-}
-
-/// The raw snapshot row, as persisted by the collector (WP-53).
-#[derive(Serialize, TS)]
-pub(crate) struct SnapshotView {
-    attempted_at: String,
-    observed_at: Option<String>,
-    /// The `StatusReport` JSON of the last successful collection.
-    report: Option<serde_json::Value>,
-    error: Option<String>,
-    certs_at: Option<String>,
-    #[ts(type = "number")]
-    cert_min_days: Option<i64>,
-}
-
-impl From<SnapshotRecord> for SnapshotView {
-    fn from(record: SnapshotRecord) -> Self {
-        Self {
-            attempted_at: record.attempted_at,
-            observed_at: record.observed_at,
-            report: record.report.as_deref().and_then(parse_report),
-            error: record.error,
-            certs_at: record.certs_at,
-            cert_min_days: record.cert_min_days,
-        }
+fn snapshot_view(record: SnapshotRecord) -> SnapshotView {
+    SnapshotView {
+        attempted_at: record.attempted_at,
+        observed_at: record.observed_at,
+        report: record.report.as_deref().and_then(parse_report),
+        error: record.error,
+        certs_at: record.certs_at,
+        cert_min_days: record.cert_min_days,
     }
 }
 
@@ -284,23 +208,15 @@ pub(crate) async fn detail(
     let revisions = store.list_revisions(&name).unwrap_or_default();
     let desired = desired_nodes(spec.as_ref());
     let observed = observed_nodes(snapshot.as_ref());
-    let config_summary = ConfigSummaryView::from_spec(spec.as_ref());
+    let config_summary = config_summary_view(spec.as_ref());
     Ok(Json(ClusterDetail {
-        cluster: ClusterView::overview(&record, spec.as_ref(), snapshot.as_ref(), active),
-        snapshot: snapshot.map(SnapshotView::from),
+        cluster: cluster_overview(&record, spec.as_ref(), snapshot.as_ref(), active),
+        snapshot: snapshot.map(snapshot_view),
         revisions,
         desired_nodes: desired,
         observed_nodes: observed,
         config_summary,
     }))
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct RefreshResponse {
-    scheduled: bool,
-    /// Why the request was not scheduled, when it was not.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'static str>,
 }
 
 /// `POST /api/v1/clusters/{name}/refresh`: request an immediate
@@ -316,8 +232,8 @@ pub(crate) async fn refresh(
         .ok_or(ApiError::NotFound)?;
     let (scheduled, reason) = match state.collector().request_refresh(&record) {
         RefreshOutcome::Scheduled => (true, None),
-        RefreshOutcome::Deduplicated => (false, Some("deduplicated")),
-        RefreshOutcome::Inactive => (false, Some("inactive")),
+        RefreshOutcome::Deduplicated => (false, Some("deduplicated".to_string())),
+        RefreshOutcome::Inactive => (false, Some("inactive".to_string())),
     };
     Ok(Json(RefreshResponse { scheduled, reason }))
 }
@@ -329,28 +245,6 @@ pub(crate) async fn refresh(
 fn current_spec(store: &crate::store::Store, name: &str) -> Option<kurin_config::Cluster> {
     let revision = store.current_revision(name).ok().flatten()?;
     kurin_config::parse_str(Path::new("cluster.toml"), &revision.toml).ok()
-}
-
-#[derive(Deserialize, TS)]
-pub(crate) struct AddNodeBody {
-    name: String,
-    address: String,
-    /// worker / control-plane / lb / registry.
-    role: String,
-}
-
-#[derive(Deserialize, TS)]
-pub(crate) struct AddNodesBody {
-    nodes: Vec<AddNodeBody>,
-    #[serde(default)]
-    offline: Option<String>,
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct OperationSubmitted {
-    operation: String,
-    state: String,
-    cluster: Option<String>,
 }
 
 /// `POST /api/v1/clusters/{name}/nodes`: append nodes to the current
@@ -429,99 +323,49 @@ pub(crate) async fn add_nodes(
         .into_response())
 }
 
-/// One desired node, from the current configuration revision.
-#[derive(Serialize, TS)]
-pub(crate) struct DesiredNodeView {
-    name: String,
-    address: String,
-    role: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    internal_address: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    arch: Option<String>,
-}
-
-/// One observed node, from the collector's snapshot report.
-#[derive(Serialize, TS)]
-pub(crate) struct ObservedNodeView {
-    name: String,
-    ready: bool,
-    roles: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    os_image: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    arch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(type = "number")]
-    cpu_cores: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(type = "number")]
-    memory_mb: Option<u64>,
-}
-
-/// The configuration fields the detail page's read-only summary shows.
-#[derive(Serialize, TS)]
-pub(crate) struct ConfigSummaryView {
-    distribution: String,
-    kubernetes_version: String,
-    runtime: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    zone: Option<String>,
-    cni: String,
-    pod_cidr: String,
-    service_cidr: String,
-    ha_mode: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    vip: Option<String>,
-}
-
-impl ConfigSummaryView {
-    fn from_spec(spec: Option<&kurin_config::Cluster>) -> Self {
-        let Some(spec) = spec else {
-            return Self {
-                distribution: String::new(),
-                kubernetes_version: String::new(),
-                runtime: String::new(),
-                zone: None,
-                cni: String::new(),
-                pod_cidr: String::new(),
-                service_cidr: String::new(),
-                ha_mode: String::new(),
-                vip: None,
-            };
+fn config_summary_view(spec: Option<&kurin_config::Cluster>) -> ConfigSummaryView {
+    let Some(spec) = spec else {
+        return ConfigSummaryView {
+            distribution: String::new(),
+            kubernetes_version: String::new(),
+            runtime: String::new(),
+            zone: None,
+            cni: String::new(),
+            pod_cidr: String::new(),
+            service_cidr: String::new(),
+            ha_mode: String::new(),
+            vip: None,
         };
-        let cni = serde_json::to_value(&spec.cni)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("kind")
-                    .and_then(|kind| kind.as_str())
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
-        let ha_mode = serde_json::to_value(spec.ha_mode)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_string))
-            .unwrap_or_default();
-        Self {
-            distribution: match spec.distribution {
-                kurin_config::Distribution::K8s => "kubeadm".to_string(),
-                kurin_config::Distribution::K3s => "k3s".to_string(),
-            },
-            kubernetes_version: spec.kubernetes_version.to_string(),
-            runtime: match spec.runtime {
-                kurin_config::RuntimeKind::Containerd => "containerd".to_string(),
-                kurin_config::RuntimeKind::Crio => "cri-o".to_string(),
-            },
-            zone: spec.packages.zone.clone(),
-            cni,
-            pod_cidr: spec.pod_cidr.to_string(),
-            service_cidr: spec.service_cidr.to_string(),
-            ha_mode,
-            vip: spec.vip.map(|vip| vip.to_string()),
-        }
+    };
+    let cni = serde_json::to_value(&spec.cni)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("kind")
+                .and_then(|kind| kind.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let ha_mode = serde_json::to_value(spec.ha_mode)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_default();
+    ConfigSummaryView {
+        distribution: match spec.distribution {
+            kurin_config::Distribution::K8s => "kubeadm".to_string(),
+            kurin_config::Distribution::K3s => "k3s".to_string(),
+        },
+        kubernetes_version: spec.kubernetes_version.to_string(),
+        runtime: match spec.runtime {
+            kurin_config::RuntimeKind::Containerd => "containerd".to_string(),
+            kurin_config::RuntimeKind::Crio => "cri-o".to_string(),
+        },
+        zone: spec.packages.zone.clone(),
+        cni,
+        pod_cidr: spec.pod_cidr.to_string(),
+        service_cidr: spec.service_cidr.to_string(),
+        ha_mode,
+        vip: spec.vip.map(|vip| vip.to_string()),
     }
 }
 
@@ -595,12 +439,6 @@ fn observed_nodes(snapshot: Option<&SnapshotRecord>) -> Vec<ObservedNodeView> {
         .unwrap_or_default()
 }
 
-#[derive(Serialize, TS)]
-pub(crate) struct ArchiveResponse {
-    name: String,
-    lifecycle: String,
-}
-
 /// `POST /api/v1/clusters/{name}/archive`: stop managing the cluster
 /// without touching the remote hosts (UI §8.1 dangerous zone). The
 /// collector skips archived clusters and no operation may run on them.
@@ -623,14 +461,6 @@ pub(crate) async fn archive(
     }))
 }
 
-#[derive(Serialize, TS)]
-pub(crate) struct ConfigView {
-    #[ts(type = "number")]
-    rev: i64,
-    toml: String,
-    sha256: String,
-}
-
 /// `GET /api/v1/clusters/{name}/config`: current revision with secrets
 /// replaced by the sentinel.
 pub(crate) async fn get_config(
@@ -649,20 +479,6 @@ pub(crate) async fn get_config(
         toml,
         sha256: revision.sha256,
     }))
-}
-
-#[derive(Deserialize, TS)]
-pub(crate) struct SaveConfig {
-    toml: String,
-    #[ts(type = "number")]
-    base_rev: i64,
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct Saved {
-    #[ts(type = "number")]
-    rev: i64,
-    sha256: String,
 }
 
 /// `PUT /api/v1/clusters/{name}/config`: append a revision; a stale

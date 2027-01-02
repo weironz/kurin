@@ -79,11 +79,11 @@ impl StaticAssets {
     }
 }
 
-/// The Vite output. `#[include]` keeps only the gzip copies; the build
-/// script fails early when `web/dist` is missing (UI §4.2).
+/// The built frontend output. `#[include]` keeps only the gzip copies; the
+/// build script fails early when `crates/kurin-ui/dist` is missing.
 #[cfg(feature = "embed-ui")]
 #[derive(rust_embed::Embed)]
-#[folder = "../../web/dist/"]
+#[folder = "../kurin-ui/dist/"]
 #[include = "**/*.gz"]
 struct WebDist;
 
@@ -134,7 +134,13 @@ pub fn serve(assets: &StaticAssets, path: &str) -> Response {
 /// A gzip asset response with its original media type and a cache policy:
 /// hashed Vite bundles are immutable, the entry point is revalidated.
 fn asset_response(original: &str, data: &[u8]) -> Response {
-    let mime = mime_guess::from_path(original).first_or_octet_stream();
+    let mime = if original.ends_with(".wasm") {
+        "application/wasm".to_string()
+    } else {
+        mime_guess::from_path(original)
+            .first_or_octet_stream()
+            .to_string()
+    };
     let cache = if original == "index.html" {
         "no-cache"
     } else {
@@ -144,7 +150,7 @@ fn asset_response(original: &str, data: &[u8]) -> Response {
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(mime.as_ref()).expect("mime types are valid header values"),
+        HeaderValue::from_str(&mime).expect("mime types are valid header values"),
     );
     headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
@@ -163,6 +169,7 @@ mod tests {
             ("index.html.gz", b"<html>spa</html>".to_vec()),
             ("assets/app-abc.js.gz", b"console.log(1)".to_vec()),
             ("assets/app-abc.css.gz", b"body{}".to_vec()),
+            ("assets/kurin_ui_bg.wasm.gz", b"\0asm\x01\0\0\0".to_vec()),
         ])
     }
 
@@ -183,6 +190,12 @@ mod tests {
 
         let response = serve(&assets(), "/assets/app-abc.css");
         assert_eq!(response.headers()[header::CONTENT_TYPE], "text/css");
+
+        let response = serve(&assets(), "/assets/kurin_ui_bg.wasm");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/wasm");
+        assert_eq!(body(response).await, b"\0asm\x01\0\0\0");
     }
 
     #[tokio::test]

@@ -10,10 +10,9 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use kurin_api::{Healthz, LoginRequest, MetaResponse, SessionInfo};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
-use ts_rs::TS;
 
 use crate::error::ApiError;
 use crate::guard;
@@ -46,27 +45,9 @@ pub fn router(state: AppState) -> Router {
 
 /// `GET /healthz` — liveness, no auth (UI §6.10 exempts it).
 async fn healthz() -> Json<Healthz> {
-    Json(Healthz { status: "ok" })
-}
-
-#[derive(Serialize, TS)]
-pub(crate) struct Healthz {
-    status: &'static str,
-}
-
-/// `POST /api/v1/session` body (UI §6.10: the token from the URL hash).
-#[derive(Deserialize, TS)]
-pub(crate) struct LoginRequest {
-    token: String,
-}
-
-/// `POST`/`GET /api/v1/session` response. Field names follow the WP-60
-/// frontend contract (`camelCase`).
-#[derive(Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SessionInfo {
-    expires_at: String,
-    version: &'static str,
+    Json(Healthz {
+        status: "ok".to_string(),
+    })
 }
 
 /// `POST /api/v1/session`: exchange the bootstrap token for a session
@@ -86,7 +67,7 @@ async fn create_session(
     respond_with_cookie(
         Json(SessionInfo {
             expires_at: rfc3339(created.expires_at),
-            version: state.version(),
+            version: state.version().to_string(),
         })
         .into_response(),
         session::session_cookie(&created.id, state.secure_cookies()),
@@ -105,7 +86,7 @@ async fn session_info(
         .ok_or_else(|| ApiError::unauthorized("未登录"))?;
     Ok(Json(SessionInfo {
         expires_at: rfc3339(deadline),
-        version: state.version(),
+        version: state.version().to_string(),
     }))
 }
 
@@ -122,7 +103,7 @@ async fn delete_session(State(state): State<AppState>, headers: HeaderMap) -> Re
 
 /// `GET /api/v1/meta`: kurin version, the component version table
 /// (`create config --print-versions`) and the capability table (WP-54).
-async fn meta(State(state): State<AppState>) -> Json<crate::api::wp54::MetaResponse> {
+async fn meta(State(state): State<AppState>) -> Json<MetaResponse> {
     Json(crate::api::wp54::meta_body(state.version()))
 }
 

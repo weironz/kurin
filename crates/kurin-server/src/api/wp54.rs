@@ -24,9 +24,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use kurin_api::{
+    AddonOpBody, CatalogAddon, CatalogResponse, ClusterAddonsView, CreateBaseBody,
+    ImportPackageBody, MetaResponse, OperationSubmitted, PackageList, PackageView, ParseNodesBody,
+    ParsedNode, ParsedNodes, PlanQuery, PlanSubmitted, ProbeBody, ProbeFacts, ProbeResponse,
+    PushBody, RenderBody, RenderedConfig, ValidResponse, ValidateBody,
+};
 use serde_json::Value;
-use ts_rs::TS;
 
 use crate::error::{ApiError, Diagnostic, Label};
 use crate::state::AppState;
@@ -128,15 +132,6 @@ fn diagnostics_from(error: &kurin_config::ConfigError) -> ApiError {
 // data through re-exports to avoid a circular import)
 // ---------------------------------------------------------------------------
 
-/// `GET /api/v1/meta` body: version, component versions and the
-/// capability table (UI §7).
-#[derive(Serialize, TS)]
-pub(crate) struct MetaResponse {
-    version: String,
-    components: BTreeMap<String, String>,
-    capabilities: Value,
-}
-
 /// Component versions + capability table for `GET /api/v1/meta`.
 pub(crate) fn meta_body(version: &str) -> MetaResponse {
     let mut components = serde_json::Map::new();
@@ -181,68 +176,6 @@ pub(crate) async fn schema_cluster() -> Result<Response, ApiError> {
 // ---------------------------------------------------------------------------
 // POST /configs/render
 // ---------------------------------------------------------------------------
-
-/// `POST /api/v1/configs/render` body: the wizard's DTO.
-#[derive(Deserialize, Default, TS)]
-#[serde(default)]
-pub(crate) struct RenderBody {
-    name: Option<String>,
-    kubernetes: Option<String>,
-    distribution: Option<String>,
-    runtime: Option<String>,
-    cni: Option<String>,
-    pod_cidr: Option<String>,
-    service_cidr: Option<String>,
-    dns_domain: Option<String>,
-    vip: Option<String>,
-    ha_mode: Option<String>,
-    zone: Option<String>,
-    packages: Vec<String>,
-    offline: Option<String>,
-    addons: Vec<String>,
-    addon_values: Vec<String>,
-    sets: Vec<String>,
-    node_name: Option<String>,
-    ssh: Option<SshBody>,
-    nodes: Vec<NodeBody>,
-}
-
-/// Cluster-wide SSH settings of the wizard DTO.
-#[derive(Deserialize, Default, TS)]
-#[serde(default)]
-pub(crate) struct SshBody {
-    user: Option<String>,
-    port: Option<u16>,
-    key: Option<String>,
-    key_passphrase_env: Option<String>,
-    password_env: Option<String>,
-    password_file: Option<String>,
-    r#become: Option<bool>,
-    become_password_env: Option<String>,
-    known_hosts: Option<String>,
-}
-
-/// One node of the wizard DTO.
-#[derive(Deserialize, Default, TS)]
-#[serde(default)]
-pub(crate) struct NodeBody {
-    name: Option<String>,
-    address: String,
-    role: Option<String>,
-    internal_address: Option<String>,
-    user: Option<String>,
-    port: Option<u16>,
-    labels: BTreeMap<String, String>,
-}
-
-/// Rendered output + the diagnostics of a follow-up validation.
-#[derive(Serialize, TS)]
-pub(crate) struct RenderedConfig {
-    toml: String,
-    valid: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    diagnostics: Vec<Diagnostic>,
-}
 
 /// `POST /api/v1/configs/render`: wizard DTO → canonical v1alpha2 TOML
 /// (UI §8.2 rule 1: the Rust side owns the rendering, the frontend never
@@ -462,18 +395,6 @@ fn build_patch(body: &RenderBody) -> Result<kurin_config::quick::ConfigPatch, St
 // POST /configs/validate
 // ---------------------------------------------------------------------------
 
-/// `POST /api/v1/configs/validate` body.
-#[derive(Deserialize, TS)]
-pub(crate) struct ValidateBody {
-    toml: String,
-}
-
-/// `POST /api/v1/configs/validate` success body.
-#[derive(Serialize, TS)]
-pub(crate) struct ValidResponse {
-    valid: bool,
-}
-
 /// `POST /api/v1/configs/validate`: full pipeline validation with
 /// diagnostics `{message, help, labels}` (UI §7).
 ///
@@ -492,29 +413,6 @@ pub(crate) async fn validate_config(
 // ---------------------------------------------------------------------------
 // POST /nodes/parse
 // ---------------------------------------------------------------------------
-
-/// `POST /api/v1/nodes/parse` body: the wizard's bulk paste.
-#[derive(Deserialize, Default, TS)]
-#[serde(default)]
-pub(crate) struct ParseNodesBody {
-    input: String,
-    /// Names already in use (avoid collisions when assigning names).
-    existing: Vec<String>,
-}
-
-/// One parsed node row.
-#[derive(Serialize, TS)]
-pub(crate) struct ParsedNode {
-    name: String,
-    address: String,
-    role: String,
-}
-
-/// `POST /api/v1/nodes/parse` response.
-#[derive(Serialize, TS)]
-pub(crate) struct ParsedNodes {
-    nodes: Vec<ParsedNode>,
-}
 
 /// `POST /api/v1/nodes/parse`: bulk paste → node list (UI §8.2 step 3),
 /// the same parser the CLI quick-create arguments use.
@@ -545,63 +443,6 @@ pub(crate) async fn parse_nodes(
 // ---------------------------------------------------------------------------
 // POST /nodes/probe
 // ---------------------------------------------------------------------------
-
-/// `POST /api/v1/nodes/probe` body (UI §8.2 step 3: the wizard's
-/// per-node "test connection").
-#[derive(Deserialize, TS)]
-pub(crate) struct ProbeBody {
-    address: String,
-    #[serde(default)]
-    user: Option<String>,
-    #[serde(default)]
-    port: Option<u16>,
-    #[serde(default)]
-    key: Option<String>,
-    #[serde(default)]
-    key_passphrase_env: Option<String>,
-    #[serde(default)]
-    password_env: Option<String>,
-    #[serde(default)]
-    password_file: Option<String>,
-    #[serde(default)]
-    r#become: Option<bool>,
-    #[serde(default)]
-    become_password_env: Option<String>,
-    #[serde(default)]
-    known_hosts: Option<String>,
-}
-
-/// The facts the wizard fills its table with. Mirrors `NodeFacts`
-/// field-for-field minus anything identifying (R8: credentials are never
-/// echoed back, not even a digest).
-#[derive(Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub(crate) struct ProbeFacts {
-    arch: String,
-    os: String,
-    os_version: String,
-    kernel: String,
-    cgroup_v2: bool,
-    init_systemd: bool,
-    cpus: u32,
-    #[ts(type = "number")]
-    mem_mib: u64,
-    #[ts(as = "BTreeMap<String, u32>")]
-    disk_free_mib: BTreeMap<String, u64>,
-    hostname: String,
-    user: String,
-    is_root: bool,
-    sudo: String,
-    tcp_forwarding: Option<bool>,
-    curl: Option<bool>,
-    existing_install: String,
-}
-
-/// `POST /api/v1/nodes/probe` response.
-#[derive(Serialize, TS)]
-pub(crate) struct ProbeResponse {
-    facts: ProbeFacts,
-}
 
 /// `POST /api/v1/nodes/probe`: discover one node's facts. Nothing is
 /// saved; the response carries no credential material.
@@ -758,25 +599,6 @@ pub(crate) async fn probe_nodes(
 // GET /addons/catalog and GET /clusters/{name}/addons
 // ---------------------------------------------------------------------------
 
-/// One catalog row.
-#[derive(Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub(crate) struct CatalogAddon {
-    name: String,
-    version: String,
-    title: Option<String>,
-    description: String,
-    category: String,
-    icon: Option<String>,
-    namespace: String,
-    requires: Vec<String>,
-    conflicts: Vec<String>,
-    /// The addon's values JSON Schema (`{}` when it takes no values).
-    values_schema: Value,
-    /// Where the addon came from (`builtin …`, `dir …`, `package …`).
-    origin: String,
-}
-
 /// Resolve the catalog the same way the CLI does: configured
 /// `[addons.<name>] source` entries first, then the embedded built-ins.
 fn resolve_catalog(
@@ -838,12 +660,6 @@ fn values_schema(addon: &kurin_components::addon::Addon) -> Value {
         .unwrap_or_else(|| serde_json::json!({}))
 }
 
-/// `GET /api/v1/addons/catalog` response.
-#[derive(Serialize, TS)]
-pub(crate) struct CatalogResponse {
-    addons: Vec<CatalogAddon>,
-}
-
 /// `GET /api/v1/addons/catalog`: the available addons with compatibility
 /// and values schemas (UI §7, v1.1). Sources configured by any
 /// registered cluster's revision are offered alongside the built-ins
@@ -886,14 +702,6 @@ pub(crate) async fn addon_catalog(
     Ok(Json(CatalogResponse { addons: rows }))
 }
 
-/// `GET /api/v1/clusters/{name}/addons` response.
-#[derive(Serialize, TS)]
-pub(crate) struct ClusterAddonsView {
-    cluster: String,
-    addons: Value,
-    note: String,
-}
-
 /// `GET /api/v1/clusters/{name}/addons`: the installed inventory read
 /// from the cluster's `kurin-state` (UI §7, v1.1). The collector keeps
 /// the snapshot row warm; a missing inventory degrades to an empty list
@@ -926,27 +734,6 @@ pub(crate) async fn cluster_addons(
 // ---------------------------------------------------------------------------
 // addon operations (POST/PUT/DELETE /clusters/{name}/addons)
 // ---------------------------------------------------------------------------
-
-/// The body of every addon operation.
-#[derive(Deserialize, Default, TS)]
-#[serde(default)]
-pub(crate) struct AddonOpBody {
-    addon: String,
-    #[serde(default)]
-    version: Option<String>,
-    /// `key=value` assignments (install/upgrade).
-    #[serde(default)]
-    values: Vec<String>,
-    /// remove: keep recorded CRDs.
-    #[serde(default)]
-    keep_crds: bool,
-    /// Render the plan only (install).
-    #[serde(default)]
-    dry_run: bool,
-    /// Destructive removal requires the cluster name.
-    #[serde(default)]
-    confirm: Option<String>,
-}
 
 /// Submit an addon operation: rewrite the stored revision's
 /// `[addons.<name>]` entry with `toml_edit` (comments and key order
@@ -1116,22 +903,6 @@ pub(crate) async fn addon_remove(
 // POST /clusters/{name}/plan
 // ---------------------------------------------------------------------------
 
-/// `POST /api/v1/clusters/{name}/plan` query.
-#[derive(Deserialize, Default, TS)]
-#[serde(default)]
-pub(crate) struct PlanQuery {
-    check: Option<bool>,
-}
-
-/// `POST /api/v1/clusters/{name}/plan` response.
-#[derive(Serialize, TS)]
-pub(crate) struct PlanSubmitted {
-    operation: String,
-    state: String,
-    cluster: Option<String>,
-    check: bool,
-}
-
 /// Submit the read-only `plan` operation; 202 + the operation id. The
 /// finished operation carries the `PlanView` in its `result` payload
 /// (`GET /operations/{id}` returns it as `result`).
@@ -1167,52 +938,28 @@ pub(crate) async fn cluster_plan(
 // /packages
 // ---------------------------------------------------------------------------
 
-/// One registered package row (the API view).
-#[derive(Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub(crate) struct PackageView {
-    id: String,
-    source: String,
-    origin: String,
-    kind: String,
-    name: String,
-    version: String,
-    distribution: String,
-    arch: Vec<String>,
-    #[ts(type = "number")]
-    size: i64,
-    index: String,
-    #[ts(type = "number")]
-    signatures: i64,
-    sbom: Option<String>,
-    created_at: String,
-    verified_at: String,
-}
-
-impl From<crate::store::PackageRecord> for PackageView {
-    fn from(record: crate::store::PackageRecord) -> Self {
-        Self {
-            id: record.id,
-            source: record.source,
-            origin: record.origin,
-            kind: record.kind,
-            name: record.name,
-            version: record.version,
-            distribution: record.distribution,
-            arch: record
-                .arch
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect(),
-            size: record.size,
-            index: record.index,
-            signatures: record.signatures,
-            sbom: record.sbom,
-            created_at: record.created_at,
-            verified_at: record.verified_at,
-        }
+fn package_view(record: crate::store::PackageRecord) -> PackageView {
+    PackageView {
+        id: record.id,
+        source: record.source,
+        origin: record.origin,
+        kind: record.kind,
+        name: record.name,
+        version: record.version,
+        distribution: record.distribution,
+        arch: record
+            .arch
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+        size: record.size,
+        index: record.index,
+        signatures: record.signatures,
+        sbom: record.sbom,
+        created_at: record.created_at,
+        verified_at: record.verified_at,
     }
 }
 
@@ -1261,21 +1008,9 @@ pub(crate) async fn list_packages(
         .store()
         .list_packages()?
         .into_iter()
-        .map(PackageView::from)
+        .map(package_view)
         .collect();
     Ok(Json(PackageList { packages: rows }))
-}
-
-/// `GET /api/v1/packages` response.
-#[derive(Serialize, TS)]
-pub(crate) struct PackageList {
-    packages: Vec<PackageView>,
-}
-
-/// `POST /api/v1/packages/import` body.
-#[derive(Deserialize, TS)]
-pub(crate) struct ImportPackageBody {
-    source: String,
 }
 
 /// `POST /api/v1/packages`: register a package source (UI §8.1 包 page's
@@ -1288,7 +1023,7 @@ pub(crate) async fn import_package(
     let Json(body) = body.map_err(|rejection| ApiError::bad_json(&rejection))?;
     let registration = inspect_registration(&body.source, "imported")?;
     let record = state.store().upsert_package(registration)?;
-    Ok((StatusCode::CREATED, Json(PackageView::from(record))).into_response())
+    Ok((StatusCode::CREATED, Json(package_view(record))).into_response())
 }
 
 /// `GET /api/v1/packages/{id}`.
@@ -1297,7 +1032,7 @@ pub(crate) async fn get_package(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<PackageView>, ApiError> {
     let record = state.store().get_package(&id)?.ok_or(ApiError::NotFound)?;
-    Ok(Json(PackageView::from(record)))
+    Ok(Json(package_view(record)))
 }
 
 /// `DELETE /api/v1/packages/{id}`: forget the registration.
@@ -1346,14 +1081,6 @@ fn ensure_package_cluster(state: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The 202 body of every operation-submitting endpoint.
-#[derive(Serialize, TS)]
-pub(crate) struct OperationSubmitted {
-    operation: String,
-    state: String,
-    cluster: Option<String>,
-}
-
 /// Submit a clusterless package operation (verify / push / create-base)
 /// and return 202 + the operation id.
 fn submit_package_operation(
@@ -1396,16 +1123,6 @@ pub(crate) async fn verify_package(
     )
 }
 
-/// `POST /api/v1/packages/{id}/push` body.
-#[derive(Deserialize, TS)]
-pub(crate) struct PushBody {
-    destination: String,
-    #[serde(default)]
-    user: Option<String>,
-    #[serde(default)]
-    password_env: Option<String>,
-}
-
 /// `POST /api/v1/packages/{id}/push`: copy the package to an `oci://`
 /// registry (only the missing blobs).
 pub(crate) async fn push_package(
@@ -1430,18 +1147,6 @@ pub(crate) async fn push_package(
             "password-env": body.password_env,
         }),
     )
-}
-
-/// `POST /api/v1/packages/create-base` body (UI §8.1: 制作 base 包).
-#[derive(Deserialize, Default, TS)]
-#[serde(default)]
-pub(crate) struct CreateBaseBody {
-    kubernetes: Option<String>,
-    distribution: Option<String>,
-    arch: Option<String>,
-    cni: Option<String>,
-    /// Output target: `oci-layout://DIR` or `file://X.tar[.zst]`.
-    output: String,
 }
 
 /// `POST /api/v1/packages/create-base`: build a base package as a

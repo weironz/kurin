@@ -1,0 +1,11 @@
+[package]
+name = "kurin-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure-serde HTTP wire DTOs and event/plan types shared by kurin-server and kurin-ui"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
